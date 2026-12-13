@@ -1,13 +1,13 @@
-//! The app icon (window, taskbar, tray, and the logo on the startup screen): four rounded bars
-//! (teal, blue, violet, pink) on a dark rounded square (`assets/coda.svg`); the tray shows the
-//! bars alone (`assets/coda-tray.svg`). Coda has one look: both of the icon styles that
-//! Settings > Appearance offers ([`style_for`]) show it.
+//! The app icon (window, taskbar, tray, and the logo on the startup screen): the red sigil on a
+//! see-through square (cropped to the sigil, 4 % margin each side, scaled down to each size).
+//! Coda has one look: both of the icon styles that Settings > Appearance offers ([`style_for`])
+//! show it.
 //!
-//! The artwork is rendered by `examples/make_icon.rs` into `assets/` (run
-//! `cargo run --example make_icon` to regenerate). The exe's own icon is embedded by build.rs from
-//! assets/coda.ico as icon resource id 1. The PNGs below are compiled in
-//! here, so the window and tray can show either style, and never depend on that step (the
-//! resource is absent when rc.exe wasn't available at build time).
+//! The older bars artwork came from `examples/make_icon.rs`; the sigil files in `assets/` were
+//! made outside it, so don't rerun that example unless you want the bars back. The exe's own
+//! icon is embedded by build.rs from assets/coda.ico as icon resource id 1. The PNGs below are
+//! compiled in here, so the window and tray can show either style, and never depend on that step
+//! (the resource is absent when rc.exe wasn't available at build time).
 
 use std::sync::OnceLock;
 
@@ -119,10 +119,10 @@ mod tests {
             let icon = window_icon(style);
             assert_eq!((icon.width, icon.height), (256, 256));
             assert_eq!(icon.rgba.len(), 256 * 256 * 4);
-            // Transparent corner, opaque centre.
+            // Transparent corner, and the sigil is there.
             assert_eq!(icon.rgba[3], 0);
-            let centre = (128 * 256 + 128) * 4;
-            assert_eq!(icon.rgba[centre + 3], 255);
+            let opaque = icon.rgba.as_chunks::<4>().0.iter().filter(|p| p[3] == 255).count();
+            assert!(opaque > 256 * 256 / 20, "{style:?}: only {opaque} opaque pixels");
         }
         // One look: both styles show the same icon.
         assert_eq!(window_icon(IconStyle::Silver).rgba, window_icon(IconStyle::Black).rgba);
@@ -136,9 +136,9 @@ mod tests {
                 assert_eq!((w, h), (got, got), "{style:?} at {want}");
                 assert_eq!(rgba.len(), (got * got * 4) as usize);
                 assert_eq!(rgba[3], 0, "corner is transparent");
-                // The bars fill about a third of the tile.
-                let opaque = rgba.as_chunks::<4>().0.iter().filter(|p| p[3] == 255).count();
-                assert!(opaque > (got * got / 4) as usize, "{style:?} {got}: only {opaque} opaque pixels");
+                // The sigil's thin lines show: some pixels are clearly visible.
+                let visible = rgba.as_chunks::<4>().0.iter().filter(|p| p[3] >= 128).count();
+                assert!(visible > (got * got / 20) as usize, "{style:?} {got}: only {visible} visible pixels");
             }
         }
     }

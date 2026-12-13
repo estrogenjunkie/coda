@@ -1,6 +1,6 @@
 //! Draws the Final prototype's icons (`icon_svg.rs`): each is rasterised from its SVG at the exact pixel size
-//! it is shown at (so it stays sharp at every scaling) and kept as a texture. Outlined and filled icons are
-//! drawn white and tinted with the colour asked for; the logo keeps its own colours.
+//! it is shown at (so it stays sharp at every scaling) and kept as a texture. Icons are drawn white and
+//! tinted with the colour asked for.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -36,8 +36,7 @@ pub fn paint(painter: &Painter, rect: Rect, name: &str, color: Color32, stroke: 
     let key = Key { name: key_name, px, stroke: (stroke * 1000.0).round() as u32 };
     let Some(texture) = texture(ctx, key, vb, kind, body) else { return };
     let r = Rect::from_center_size(rect.center(), egui::vec2(side, side));
-    let tint = if kind == Paint::Own { Color32::WHITE } else { color };
-    painter.image(texture.id(), r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), tint);
+    painter.image(texture.id(), r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), color);
 }
 
 fn texture(ctx: &Context, key: Key, vb: f32, kind: Paint, body: &str) -> Option<TextureHandle> {
@@ -62,7 +61,6 @@ fn svg_source(key: Key, vb: f32, kind: Paint, body: &str) -> String {
             key.stroke as f32 / 1000.0
         ),
         Paint::Fill => r##"fill="#fff" stroke="none""##.to_owned(),
-        Paint::Own => String::new(),
     };
     format!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {vb} {vb}" width="{vb}" height="{vb}" {paint}>{body}</svg>"#)
 }
@@ -98,7 +96,7 @@ mod tests {
 
     #[test]
     fn the_icons_the_frame_uses_exist() {
-        for name in ["logo", "side", "back", "fwd", "search", "min", "max", "x", "play", "pause", "prev", "next",
+        for name in ["side", "back", "fwd", "search", "min", "max", "x", "play", "pause", "prev", "next",
             "shuffle", "repeat", "vol", "volx", "heart", "heartf", "panel", "sleep", "mini", "gear", "more", "tt", "home",
             "album", "artist", "lib", "disc"]
         {

@@ -237,6 +237,15 @@ pub struct Sash {
     pub live: f32,
     /// Dragged past the snap: the sidebar folds to the strip, or the panel closes, on letting go.
     pub snapped: bool,
+    /// The drag started on the strip (the snap then opens the sidebar).
+    pub from_strip: bool,
+}
+
+impl Sash {
+    /// Whether the sidebar shows open while its edge is dragged (as it will be on letting go).
+    pub fn side_open(&self) -> bool {
+        self.from_strip == self.snapped
+    }
 }
 
 /// Middle-click scrolling: where it started, when, and whether the button was held and moved
@@ -474,10 +483,13 @@ impl CodaApp {
         let shot_panel = self.frame.shot_flags.iter().any(|f| f == "panel");
         // While an edge is dragged, its side takes the width under the mouse.
         let dragged = |edge: Edge| self.frame.sash.filter(|s| s.edge == edge).map(|s| s.live);
+        // The sidebar's edge dragged shows now what letting go will do: the strip dragged out opens,
+        // the sidebar dragged in past the snap folds.
+        let folded = self.frame.sash.filter(|s| s.edge == Edge::Side).map_or(self.prefs.sidebar_folded, |s| !s.side_open());
         let want = Want {
             side: dragged(Edge::Side).unwrap_or_else(|| clamp_width(self.prefs.library_width, SIDE_W, SIDE_MIN, SIDE_MAX)),
             panel: dragged(Edge::Panel).unwrap_or_else(|| clamp_width(self.prefs.deck_width, PANEL_W, PANEL_MIN, PANEL_MAX)),
-            folded: self.prefs.sidebar_folded,
+            folded,
             panel_open: self.prefs.show_rules_panel || shot_panel,
             keep_panel: self.frame.keep_panel,
         };
@@ -754,7 +766,10 @@ impl CodaApp {
         if ui.ctx().dragged_id().is_some_and(|d| d != id) {
             return;
         }
-        let strip = edge == Edge::Side && l.side == Side::Strip;
+        // Where the drag started, not what is drawn now: the drag itself opens the strip or folds the
+        // sidebar as it goes.
+        let strip = edge == Edge::Side
+            && self.frame.sash.filter(|s| s.edge == edge).map_or(l.side == Side::Strip, |s| s.from_strip);
         let (drawn, other, min, max, snap) = match edge {
             Edge::Side => (l.side_w, l.panel_w, SIDE_MIN, SIDE_MAX, SIDE_SNAP),
             Edge::Panel => (l.panel_w, l.side_w, PANEL_MIN, PANEL_MAX, PANEL_SNAP),
@@ -763,7 +778,7 @@ impl CodaApp {
         if resp.drag_started()
             && let Some(at) = resp.interact_pointer_pos()
         {
-            self.frame.sash = Some(Sash { edge, start_w: drawn, start_x: at.x, live: drawn, snapped: false });
+            self.frame.sash = Some(Sash { edge, start_w: drawn, start_x: at.x, live: drawn, snapped: false, from_strip: strip });
         }
         let pointer = ui.input(|i| i.pointer.latest_pos());
         if let Some(s) = self.frame.sash.as_mut().filter(|s| s.edge == edge)
@@ -771,9 +786,10 @@ impl CodaApp {
         {
             let wanted = s.start_w + sign * (at.x - s.start_x);
             if strip {
-                // The strip opens the sidebar once dragged out far enough.
+                // The strip opens the sidebar once dragged out far enough, its edge under the mouse.
                 s.snapped = wanted > STRIP_SNAP;
-                s.live = clamp_width(self.prefs.library_width, SIDE_W, SIDE_MIN, SIDE_MAX);
+                let most = (l.w - PAGE_MIN - other).min(max).max(min);
+                s.live = if s.snapped { wanted.clamp(min, most).round() } else { clamp_width(self.prefs.library_width, SIDE_W, SIDE_MIN, SIDE_MAX) };
             } else {
                 // As wide as it may be, while the other side keeps its width and the page its room.
                 let most = (l.w - PAGE_MIN - other).min(max).max(min);
@@ -785,7 +801,10 @@ impl CodaApp {
             && let Some(s) = self.frame.sash.take()
         {
             match (edge, strip, s.snapped) {
-                (Edge::Side, true, true) => self.prefs.sidebar_folded = false,
+                (Edge::Side, true, true) => {
+                    self.prefs.sidebar_folded = false;
+                    self.prefs.library_width = Some(s.live);
+                }
                 (Edge::Side, true, false) => {}
                 (Edge::Side, false, true) => self.prefs.sidebar_folded = true,
                 (Edge::Panel, _, true) => {
@@ -811,7 +830,7 @@ impl CodaApp {
         if resp.hovered() || dragging {
             ui.ctx().set_cursor_icon(CursorIcon::ResizeColumn);
             // Past the snap, the line dims: letting go folds or closes.
-            let snapped = self.frame.sash.is_some_and(|s| s.edge == edge && s.snapped && !strip);
+            let snapped = self.frame.sash.is_some_and(|s| s.edge == edge && s.snapped && !s.from_strip);
             let color = if snapped { p.text_weak } else { p.accent_ink };
             ui.painter().with_clip_rect(body).vline(x, body.y_range(), Stroke::new(2.0, color));
         }
@@ -1268,6 +1287,15 @@ mod tests {
 
     fn widths(l: Layout) -> (Side, f32, f32) {
         (l.side, l.side_w, l.panel_w)
+    }
+
+    #[test]
+    fn a_dragged_sidebar_edge_shows_what_letting_go_will_do() {
+        let sash = |from_strip, snapped| Sash { edge: Edge::Side, start_w: 0.0, start_x: 0.0, live: 300.0, snapped, from_strip };
+        assert!(sash(false, false).side_open());
+        assert!(!sash(false, true).side_open());
+        assert!(!sash(true, false).side_open());
+        assert!(sash(true, true).side_open());
     }
 
     #[test]

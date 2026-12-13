@@ -916,7 +916,7 @@ impl CodaApp {
         });
     }
 
-    /// The title bar (`.sign`): the chrome logo and wordmark, the sidebar button, back and forward, the
+    /// The title bar (`.sign`): the chrome wordmark, the sidebar button, back and forward, the
     /// search box in the middle, the avatar and the window buttons. Dragging its empty part moves the
     /// window; a double click maximises it.
     fn sign_bar(&mut self, ui: &mut Ui, l: &Layout) {
@@ -945,19 +945,16 @@ impl CodaApp {
         let ava_resp = if open { ava_resp } else { ava_resp.on_hover_text(if name.is_empty() { "Account".to_owned() } else { name.clone() }) };
         self.account_menu(ui, &ava_resp, &name);
 
-        // Logo and wordmark: 14 in from the left.
-        let logo_d = if narrow { 26.0 } else { 30.0 };
-        let logo = Rect::from_min_size(pos2(r.left() + 14.0, cy - logo_d / 2.0), vec2(logo_d, logo_d));
-        svgicon::paint(ui.painter(), logo, "logo", Color32::WHITE, svgicon::STROKE);
+        // The wordmark alone (no logo): 14 in from the left.
         let wm_scale = if narrow { 15.0 / 19.0 } else { 1.0 };
         let wm_size = WORDMARK_SIZE * wm_scale;
-        let wm = Rect::from_min_size(pos2(logo.right() + 10.0, cy - wm_size.y / 2.0 + 1.0), wm_size);
+        let wm = Rect::from_min_size(pos2(r.left() + 14.0, cy - wm_size.y / 2.0 + 1.0), wm_size);
         let texture = self.frame.wordmark.get_or_insert_with(|| super::login::png_texture(ui.ctx(), "wordmark-bar", WORDMARK_BAR)).clone();
         // Light chrome on the dark base; on the light one the same chrome darkened (its white
         // parts would vanish there).
         let tint = if p.dark { Color32::WHITE } else { Color32::from_rgb(70, 74, 88) };
         ui.painter().image(texture.id(), wm, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), tint);
-        let brand = ui.interact(logo.union(wm), Id::new("sign-brand"), Sense::click()).on_hover_cursor(CursorIcon::PointingHand).on_hover_text("Home");
+        let brand = ui.interact(wm, Id::new("sign-brand"), Sense::click()).on_hover_cursor(CursorIcon::PointingHand).on_hover_text("Home");
         if brand.clicked() {
             self.show_home();
         }

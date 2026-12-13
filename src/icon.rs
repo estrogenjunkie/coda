@@ -3,11 +3,9 @@
 //! Coda has one look: both of the icon styles that Settings > Appearance offers ([`style_for`])
 //! show it.
 //!
-//! The older bars artwork came from `examples/make_icon.rs`; the sigil files in `assets/` were
-//! made outside it, so don't rerun that example unless you want the bars back. The exe's own
-//! icon is embedded by build.rs from assets/coda.ico as icon resource id 1. The PNGs below are
-//! compiled in here, so the window and tray can show either style, and never depend on that step
-//! (the resource is absent when rc.exe wasn't available at build time).
+//! The exe's own icon is embedded by build.rs from assets/coda.ico as icon resource id 1. The PNGs
+//! below are compiled in here, so the window and tray can show either style, and never depend on
+//! that step (the resource is absent when rc.exe wasn't available at build time).
 
 use std::sync::OnceLock;
 

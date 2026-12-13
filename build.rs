@@ -40,7 +40,7 @@ fn embed_resources() -> Result<(), String> {
     let manifest_dir = std::env::var("CARGO_MANIFEST_DIR").map_err(|e| e.to_string())?;
     let icon = Path::new(&manifest_dir).join("assets").join("coda.ico");
     if !icon.is_file() {
-        return Err(format!("{} is missing (run `cargo run --example make_icon`)", icon.display()));
+        return Err(format!("{} is missing", icon.display()));
     }
     let icon = icon.to_str().ok_or("the project path is not valid Unicode")?;
 

@@ -75,7 +75,7 @@ Spotify Premium required.
 | `model.rs` | Types shared between modules. They grow by adding (a new variant, or a field with a default) rather than by renaming or removing. |
 | `config.rs` | `Paths`, `Settings`, JSON helpers. Debug builds honour `CODA_DEV_DATA_DIR`. |
 | `main.rs` | Runtime + eframe set-up, `--minimized` start, single instance, shutdown. |
-| `icon.rs`, `build.rs`, `assets/`, `examples/make_icon.rs` | Window/tray icon (embedded PNGs), exe icon + version resource (rc.exe via winresource), icon generator. `build.rs` also sets `CODA_BUILD_DATE` (`src/build_date.rs`) for Settings → About. |
+| `icon.rs`, `build.rs`, `assets/` | Window/tray icon (embedded PNGs), exe icon + version resource (rc.exe via winresource). `build.rs` also sets `CODA_BUILD_DATE` (`src/build_date.rs`) for Settings → About. |
 | `assets/licences.txt`, `examples/licences.rs` | The open-source licences Settings → About lists: every crate in the Windows build (from `cargo metadata`), Inter, yt-dlp and Node.js. Run `cargo run --example licences` after changing dependencies. |
 | `session.rs` | librespot OAuth login + credential cache. |
 | `engine.rs` | Player slots, mixer, `EngineEvent`s, crossfade hand-over. Submodules: `tracking` (event filtering), `output` (own rodio sink, device loss), `dsp` (equalizer + limiter, allocation-free), `gain` (fades applied at play time: crossfade, sleep-timer fade). |

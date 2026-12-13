@@ -11,7 +11,7 @@ pub enum Paint {
 
 /// Name, view box size, paint, and the SVG body.
 pub const ICONS: &[(&str, f32, Paint, &str)] = &[
-    // Coda's app icon (assets/coda.svg).
+    // The old bars logo.
     ("logo", 100.0, Paint::Own, "<rect width=\"100\" height=\"100\" rx=\"22\" fill=\"#22222b\"/><rect x=\"21\" y=\"62\" width=\"10\" height=\"16\" rx=\"5\" fill=\"#2bd4c4\"/><rect x=\"39\" y=\"36\" width=\"10\" height=\"42\" rx=\"5\" fill=\"#4fa3e6\"/><rect x=\"57\" y=\"22\" width=\"10\" height=\"56\" rx=\"5\" fill=\"#7a5cff\"/><rect x=\"75\" y=\"48\" width=\"10\" height=\"30\" rx=\"5\" fill=\"#ff5d8f\"/>"),
     ("person", 100.0, Paint::Fill, "<circle cx=\"52\" cy=\"42\" r=\"17\"/><rect x=\"45\" y=\"52\" width=\"14\" height=\"17\" rx=\"5\"/><path d=\"M3 110 C5 85 26 66 52 66 C78 66 99 85 101 110 Z\"/>"),
     ("home", 24.0, Paint::Stroke, "<path d=\"M4 11l8-7 8 7v9h-5v-6H9v6H4z\"/>"),

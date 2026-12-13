@@ -29,8 +29,7 @@ md-5 = "0.11"
 open = "5.4.4"
 protobuf = "3.7"
 rand = "0.10.3"
-# Draws the icons from their SVG source at the exact size shown (ui/svgicon.rs), and the app icons
-# (examples/make_icon.rs).
+# Draws the icons from their SVG source at the exact size shown (ui/svgicon.rs).
 resvg = { version = "0.48", default-features = false }
 reqwest = { version = "0.13.5", default-features = false, features = ["json", "native-tls", "http2", "form", "query"] }
 rfd = { version = "0.15", default-features = false }

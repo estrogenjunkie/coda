@@ -60,4 +60,4 @@ may go against Spotify's Terms of Use. Coda does not download music for offline 
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+PolyForm Noncommercial 1.0.0: free to use, share and change, but not for commercial use. See [LICENSE](LICENSE).

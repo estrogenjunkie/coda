@@ -3,7 +3,7 @@ name = "coda"
 version = "0.1.5"
 edition = "2024"
 description = "A small, fast Spotify player for Windows, built around true shuffle"
-license = "MIT"
+license = "PolyForm-Noncommercial-1.0.0"
 
 [dependencies]
 anyhow = "1.0.104"

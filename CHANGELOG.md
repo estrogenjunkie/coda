@@ -2,7 +2,7 @@
 
 The newest version is at the top.
 
-## 0.1.6
+## 0.1.6 · 14/12/2026
 
 - **Side panel redesign**: the playing song's title and artists on top (long names slide so you can read them all), a big cover, and plain Lyrics, Up next and Friends tabs. Up next is a simple list. The record player and Ctrl+D are no longer in the panel.
 - **Go to playlist**: in the side panel's ⋯ menu, and when you right-click the playing song. It opens wherever the music plays from: your playlist, someone else's, an album, an artist or Liked Songs.

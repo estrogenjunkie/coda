@@ -81,8 +81,8 @@ impl CodaApp {
             let cell = Rect::from_min_size(pos2(r.left() + k as f32 * w, r.top()), vec2(w, r.height()));
             let resp = ui.interact(cell, Id::new(("ntab", name)), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
             let color = fin::tab_ink(&p, on, resp.hovered());
-            let icon_c = motion::color(ui.ctx(), resp.id.with("icon"), if on { p.accent_ink } else { color }, motion::HOVER);
-            let color = motion::color(ui.ctx(), resp.id, color, motion::HOVER);
+            let icon_c = motion::color(ui.ctx(), resp.id.with("icon"), if on { p.accent_ink } else { color }, motion::TAB);
+            let color = motion::color(ui.ctx(), resp.id, color, motion::TAB);
             svgicon::paint(ui.painter(), Rect::from_center_size(pos2(cell.center().x, cell.top() + 21.0), vec2(16.0, 16.0)), icon, icon_c, svgicon::STROKE);
             ui.painter().text(pos2(cell.center().x, cell.top() + 41.0), Align2::CENTER_CENTER, name, if on { bold(11.0) } else { medium(11.0) }, color);
             if resp.clicked() {
@@ -177,19 +177,26 @@ impl CodaApp {
             self.new_playlist = Some(String::new());
         }
         let y = top + 30.0 + 12.0;
+        let tabs = [(MiddleTab::Library, "Playlists"), (MiddleTab::Albums, "Albums"), (MiddleTab::Artists, "Artists")];
         let mut x = left;
-        for (tab, name) in [(MiddleTab::Library, "Playlists"), (MiddleTab::Albums, "Albums"), (MiddleTab::Artists, "Artists")] {
-            let mut resp = fin::chip(ui, &p, pos2(x, y + 13.0), Id::new(("lib-chip", name)), name, None, self.middle_tab == tab, false);
-            if tab != MiddleTab::Library {
-                resp = resp.on_hover_text(super::collection::FROM_LIKES);
-            }
+        let row: Vec<(Rect, &str, bool)> = tabs
+            .iter()
+            .map(|&(_, name)| {
+                let r = fin::chip_rect(ui, pos2(x, y + 13.0), name, false);
+                x = r.right() + 8.0;
+                (r, name, false)
+            })
+            .collect();
+        let chosen = tabs.iter().position(|&(tab, _)| self.middle_tab == tab);
+        let resps = fin::chip_choice(ui, &p, Id::new("lib-chips"), pos2(left, y), &row, chosen);
+        for ((tab, _), resp) in tabs.into_iter().zip(resps) {
+            let resp = if tab == MiddleTab::Library { resp } else { resp.on_hover_text(super::collection::FROM_LIKES) };
             if resp.clicked() {
                 match tab {
                     MiddleTab::Library => self.middle_tab = MiddleTab::Library,
                     other => self.show_collection(other),
                 }
             }
-            x = resp.rect.right() + 8.0;
         }
         y + 26.0 + 12.0
     }
@@ -257,20 +264,12 @@ impl CodaApp {
         // The side panel's tabs, full width, and their page.
         let tabs = Rect::from_min_size(pos2(r.left(), y + 10.0), vec2(r.width(), 38.0));
         self.panel_tabs(ui, tabs);
-        // (The Friends tab has its layout button there.)
-        if self.frame.panel_tab != Tab::Friends
-            && let Some(d) = self.deck.as_ref().filter(|d| !d.order.is_empty())
-        {
-            let to_go = d.order.len().saturating_sub((d.now + 1).min(d.order.len()));
-            ui.painter().text(pos2(right, tabs.center().y), Align2::RIGHT_CENTER, format!("{} to go", fmt_thousands(to_go)), regular(11.0), p.text_weak);
-        }
         let body = Rect::from_min_max(pos2(r.left(), tabs.bottom()), r.max);
         let mut child = ui.new_child(egui::UiBuilder::new().id_salt("playing-body").max_rect(body));
         child.set_clip_rect(body.intersect(ui.clip_rect()));
         match self.frame.panel_tab {
             Tab::Lyrics => self.panel_lyrics(&mut child, body),
             Tab::UpNext => self.panel_up_next(&mut child, body),
-            Tab::Rules => self.panel_rules(&mut child, body, true),
             Tab::Friends => self.panel_friends(&mut child, body),
         }
     }

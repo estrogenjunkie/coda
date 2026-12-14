@@ -781,7 +781,7 @@ impl CodaApp {
         let picking = self.wallpaper.banners.picking();
         let mut act = None;
         response.context_menu(|ui| {
-            ui.set_width(200.0);
+            fin::menu_width(ui);
             act = banner_items(ui, set, picking);
         });
         if let Some(act) = act {

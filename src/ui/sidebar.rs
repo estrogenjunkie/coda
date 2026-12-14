@@ -1,7 +1,7 @@
 //! The 300 sidebar (the Final design's `.side`): Home, Albums and Artists, a line, then Pinned (sleeves in
 //! three columns, Liked Songs first) and Playlists (All / Mine / Others, a filter, sleeves or a list). Every
-//! playlist is a sleeve with its record peeking out on the right; the record slides further out on hover, and
-//! the playing one stays out with an accent ring and moving bars.
+//! playlist is a sleeve; only the playing one has its record out on the right, with an accent ring and
+//! moving bars (the record slides out as it starts playing and back in when another list plays).
 
 use egui::{Align2, Color32, CornerRadius, CursorIcon, Id, Pos2, Rect, Sense, Shadow, Stroke, StrokeKind, Ui, pos2, vec2};
 
@@ -188,8 +188,18 @@ pub(super) fn grid_cells(width: f32, min_cell: f32) -> (usize, f32, f32) {
     (cols, cell_w, sleeve_side(cell_w) + 52.0)
 }
 
+/// How far the playing sleeve's record is out: this much of the cover's width.
+const RECORD_OUT: f32 = 0.48;
+
+/// Where a sleeve's record is (92 % of the cover, 4 % down), `at` of the cover's width out to the
+/// right: at 0 wholly behind the cover.
+fn record_rect(cover: Rect, at: f32) -> Rect {
+    let (size, d) = (cover.width(), cover.width() * 0.92);
+    Rect::from_min_size(pos2(cover.left() + size * at, cover.top() + size * 0.04), vec2(d, d))
+}
+
 /// The sleeve's side in a cell `cell_w` wide: 62 in a 92 cell, bigger in wider ones (96 at most),
-/// two thirds of a narrower one (so its record still peeks out within the cell).
+/// two thirds of a narrower one (so a playing one's record stays within the cell).
 pub(super) fn sleeve_side(cell_w: f32) -> f32 {
     if cell_w >= 92.0 { (62.0 + (cell_w - 92.0)).min(96.0) } else { (cell_w * 0.674).round().max(40.0) }
 }
@@ -395,7 +405,8 @@ impl CodaApp {
                 ui.painter().rect_filled(rect, CornerRadius::same((rect.height() / 2.0) as u8), p.hover_bg);
             }
             let ink = if on { p.chip_on_ink() } else { fin::tab_ink(&p, false, resp.hovered()) };
-            let color = motion::color(ui.ctx(), resp.id, ink, motion::HOVER);
+            // Over the pill's time, as the Songs / Blocked tabs.
+            let color = motion::color(ui.ctx(), resp.id, ink, motion::TAB);
             ui.painter().galley_with_override_text_color(pos2(rect.left() + 8.0, rect.top() + 3.0), g, color);
             if resp.clicked() && !on {
                 self.prefs.playlist_filter = filter;
@@ -525,7 +536,7 @@ impl CodaApp {
         let p = self.palette;
         let side = sleeve_side(cell.width());
         let cover = Rect::from_min_size(pos2(cell.left() + 7.0, cell.top() + 7.0), vec2(side, side));
-        let raised = self.paint_sleeve(ui, cover, s, playing, hovered, 0.20);
+        let raised = self.paint_sleeve(ui, cover, s, playing, hovered);
         let text_w = cell.width() - 7.0 - 4.0;
         let name = one_line(ui, &s.name, if open { bold(11.5) } else { medium(11.5) }, if open { p.text_strong } else { p.text }, text_w, false);
         let nh = name.size().y;
@@ -562,7 +573,7 @@ impl CodaApp {
             }
             let cover = Rect::from_min_size(pos2(row.left() + 8.0, row.center().y - 14.0), vec2(28.0, 28.0));
             let playing = self.is_playing_source(&s.source);
-            self.paint_sleeve(ui, cover, s, playing, resp.hovered(), 0.30);
+            self.paint_sleeve(ui, cover, s, playing, resp.hovered());
             let count = s.count.map(|c| fmt_thousands(c as usize)).unwrap_or_default();
             let cg = ui.fonts_mut(|f| f.layout_no_wrap(count, regular(11.0), p.text_weak));
             let name_left = cover.right() + 28.0 * 0.24 + 5.0 + 9.0;
@@ -590,7 +601,7 @@ impl CodaApp {
             let pinned = self.prefs.liked_pinned;
             let mut flip = false;
             resp.context_menu(|ui| {
-                ui.set_width(210.0);
+                fin::menu_width(ui);
                 if fin::menu_item(ui, Some("pin"), if pinned { "Unpin" } else { "Pin to the top" }, None, false, true).clicked() {
                     flip = true;
                     ui.close();
@@ -624,11 +635,12 @@ impl CodaApp {
         matches!(self.playback.status, PlayStatus::Playing | PlayStatus::Loading) && self.playback.source.as_ref() == Some(source)
     }
 
-    /// A sleeve (`.sl`) with its cover at `cover`: the record behind it peeking out on the right (`rest` of
-    /// the cover's width in; 46 % on hover; 48 % and an accent ring while it plays), sliding between.
-    /// Hovered, the sleeve lifts toward the user ([`lifted`]).
+    /// A sleeve (`.sl`) with its cover at `cover`. Only while it plays is its record out on the right
+    /// (48 % of the cover's width, with an accent ring): it slides out as it starts and back in, out of
+    /// sight behind the cover, when it stops; no other sleeve shows one. Hovered, the sleeve lifts toward
+    /// the user ([`lifted`]).
     /// Hovered, playing, or with its record sliding back in, it says what it painted, for [`OnTop`].
-    pub(super) fn paint_sleeve(&mut self, ui: &Ui, cover: Rect, s: &Sleeve, playing: bool, hovered: bool, rest: f32) -> Option<Raised> {
+    pub(super) fn paint_sleeve(&mut self, ui: &Ui, cover: Rect, s: &Sleeve, playing: bool, hovered: bool) -> Option<Raised> {
         let p = self.palette;
         // By size in steps of 8, so a sidebar being dragged wider doesn't start its sleeves over.
         let id = Id::new(("vn", &s.source, (cover.width() / 8.0).round() as i32));
@@ -637,7 +649,7 @@ impl CodaApp {
         let rise = motion::toward(ui.ctx(), id.with("lift"), hovered && motion::moves(), motion::TAB);
         let (cover, shadow) = lifted(cover, rise);
         let size = cover.width();
-        let target = if playing { 0.48 } else if hovered { 0.46 } else { rest };
+        let target = if playing { RECORD_OUT } else { 0.0 };
         // With fades only it doesn't slide: it fades out where it was as it fades in at its new place.
         let at = motion::slide(ui.ctx(), id, vec2(target, 0.0), motion::TAB).x;
         let (was, fade) = if motion::moves() { (at, 1.0) } else { motion::crossfade(ui.ctx(), id, target, motion::TAB) };
@@ -652,12 +664,15 @@ impl CodaApp {
         } else {
             s.image.clone()
         };
-        let label = label_url.as_deref().and_then(|u| self.images.get(u, d * 0.4)).map(|t| t.id);
+        // Out of sight behind the cover (fully in): not drawn at all.
+        let shown: Vec<(f32, f32)> = [(was, 1.0 - fade), (at, fade)].into_iter().filter(|&(x, o)| o > 0.0 && x > 0.001).collect();
+        let label = if shown.is_empty() { None } else { label_url.as_deref().and_then(|u| self.images.get(u, d * 0.4)).map(|t| t.id) };
         let fill = if s.source == Source::LikedSongs { liked_color(&p) } else { p.widget_bg };
-        for (at, opacity) in [(was, 1.0 - fade), (at, fade)].into_iter().filter(|r| r.1 > 0.0) {
+        for (at, opacity) in shown {
             let mut painter = ui.painter().clone();
             painter.multiply_opacity(opacity);
-            fin::sleeve_record(&painter, pos2(cover.left() + size * at + d / 2.0, cover.top() + size * 0.04 + d / 2.0), d, label, fill);
+            let r = record_rect(cover, at);
+            fin::sleeve_record(&painter, r.center(), r.width(), label, fill);
         }
         // The cover, with its shadow falling right onto the record (and below it, lifted).
         ui.painter().add(shadow.as_shape(cover, CornerRadius::same(4)));
@@ -687,7 +702,7 @@ mod tests {
     use egui::epaint::ClippedShape;
     use egui::{Color32, CornerRadius, Pos2, Rect, Shape, Ui, pos2, vec2};
 
-    use super::{Lift, OnTop, Raised, SIDEBAR_CELL, grid_cells, lifted, nearest_slot, reorder, sleeve_side};
+    use super::{Lift, OnTop, RECORD_OUT, Raised, SIDEBAR_CELL, grid_cells, lifted, nearest_slot, record_rect, reorder, sleeve_side};
     use crate::ui::fin;
     use crate::ui::kit::headless::drawn;
 
@@ -778,6 +793,17 @@ mod tests {
         assert_eq!(Lift::of(true, false, true), Some(Lift::Hovered));
         assert_eq!(Lift::of(false, true, true), Some(Lift::Back));
         assert_eq!(Lift::of(false, false, false), None);
+    }
+
+    #[test]
+    fn only_a_playing_sleeves_record_shows() {
+        let cover = Rect::from_min_size(pos2(10.0, 10.0), vec2(62.0, 62.0));
+        // In: wholly behind the cover (round, so not even its corners show).
+        assert!(cover.contains_rect(record_rect(cover, 0.0)));
+        // Out while it plays: about half of it past the cover's right edge.
+        let out = record_rect(cover, RECORD_OUT);
+        assert!(out.right() > cover.right() + 0.3 * cover.width(), "{out:?}");
+        assert_eq!(out.center().y, record_rect(cover, 0.0).center().y);
     }
 
     #[test]

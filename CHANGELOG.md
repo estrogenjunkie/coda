@@ -2,9 +2,19 @@
 
 The newest version is at the top.
 
-## Unreleased
+## 0.1.6
 
-- License changed to PolyForm Noncommercial 1.0.0.
+- **Side panel redesign**: the playing song's title and artists on top (long names slide so you can read them all), a big cover, and plain Lyrics, Up next and Friends tabs. Up next is a simple list. The record player and Ctrl+D are no longer in the panel.
+- **Go to playlist**: in the side panel's ⋯ menu, and when you right-click the playing song. It opens wherever the music plays from: your playlist, someone else's, an album, an artist or Liked Songs.
+- **Pin on top** in Now playing (Ctrl+I): its ⋯ menu keeps the window above other apps. You can still move and resize it. Back is in that menu too.
+- **Smaller menus**: every menu is the same compact size, and they stay inside the window when you resize it.
+- **The record only shows on what is playing**: other covers no longer have one.
+- Shuffle rules show just their names and switches.
+- Every row of tabs slides the same way when you switch.
+- New app and tray icon, and the title bar shows the wordmark alone.
+- The sidebar shows its width while you drag its edge.
+- The sleep timer is gone.
+- The license is now PolyForm Noncommercial 1.0.0: free to use, share and change, but not for commercial use.
 
 ## 0.1.5 · 25/11/2026
 

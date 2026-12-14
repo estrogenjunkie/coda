@@ -78,13 +78,13 @@ Spotify Premium required.
 | `icon.rs`, `build.rs`, `assets/` | Window/tray icon (embedded PNGs), exe icon + version resource (rc.exe via winresource). `build.rs` also sets `CODA_BUILD_DATE` (`src/build_date.rs`) for Settings → About. |
 | `assets/licences.txt`, `examples/licences.rs` | The open-source licences Settings → About lists: every crate in the Windows build (from `cargo metadata`), Inter, yt-dlp and Node.js. Run `cargo run --example licences` after changing dependencies. |
 | `session.rs` | librespot OAuth login + credential cache. |
-| `engine.rs` | Player slots, mixer, `EngineEvent`s, crossfade hand-over. Submodules: `tracking` (event filtering), `output` (own rodio sink, device loss), `dsp` (equalizer + limiter, allocation-free), `gain` (fades applied at play time: crossfade, sleep-timer fade). |
+| `engine.rs` | Player slots, mixer, `EngineEvent`s, crossfade hand-over. Submodules: `tracking` (event filtering), `output` (own rodio sink, device loss), `dsp` (equalizer + limiter, allocation-free), `gain` (fades applied at play time: crossfade). |
 | `library.rs` | Rootlist, playlist contents, batched track metadata, liked songs, disk cache by revision. |
 | `webapi.rs` | Optional PKCE Web API client (user's own client id): rename/describe, cover upload, liked songs. |
 | `queue.rs` | Fisher–Yates shuffle, rules, repeat, history, persistence types. Pure + unit tests. |
 | `lastfm.rs` | Last.fm scrobbling: `Scrobbler` (connection, sending, backoff, status). Submodules: `api` (MD5 request signing, the four calls, error classes), `tracker` (pure play-time accounting), `queue` (persisted unsent scrobbles), `mock_tests` (end to end against a local mock server). |
 | `listen.rs` | Listen along, pure: the channel description format, position maths, the host's write box (`Outbox`) and the listener's `Follow` rules. Submodule `links`: the friends' links (`LinkBook`) and the writes to them (`Fanout`). Unit-tested with a fake clock. |
-| `controller.rs` | Orchestrates everything above; owns queue/history/engine; reconnects. Submodules: `playback`, `account`, `extras` (equalizer, crossfade timing, sleep timer), `scrobble` (feeds the `Scrobbler`, Last.fm commands), `listen` (listen along), `links` (the friends' listen-along links), `jobs`, `persist`. |
+| `controller.rs` | Orchestrates everything above; owns queue/history/engine; reconnects. Submodules: `playback`, `account`, `extras` (equalizer, crossfade timing), `scrobble` (feeds the `Scrobbler`, Last.fm commands), `listen` (listen along), `links` (the friends' listen-along links), `jobs`, `persist`. |
 | `platform/` | Windows integration driven by the UI: `media` (SMTC overlay + media keys, souvlaki), `tray` (tray-icon + menu), `discord` (Rich Presence thread), `startup` (HKCU Run value, Start-menu .lnk via COM), `state` (pure change detection, timestamps, text fitting). |
 | `ui/` | All egui code, image loading/caching for album art. `shell` (platform wiring, tray/hidden/mini window states), `window` (HWND lookup, geometry rules), `screens` (interface size per screen), `mini`, `eq`, `accent` (album-art accent), `settings`, `side`, `theme`, … |
 
@@ -225,8 +225,8 @@ secret (32 hex characters each, checked in the UI and again in the controller).
   1 s tick) and hands the playback state plus `play_id` to the scrobbler. `play_id` changes on
   every new load and when "Previous" restarts a track, so repeats count as new plays. Listening
   time is wall-clock time while `Playing`; a gap of more than 5 s between observations (sleep)
-  counts as nothing. Eligible: track > 30 s and heard ≥ min(half, 4 min). The sleep timer
-  (when it paused music), logout and shutdown end the current play.
+  counts as nothing. Eligible: track > 30 s and heard ≥ min(half, 4 min). Logout and
+  shutdown end the current play.
 - **Sending**: an eligible play is appended to `lastfm_queue.json` (atomic write) before any
   send. Batches of up to 50, oldest first, one in flight, 1 s apart. Errors 11/16 and network
   failures back off 15 s → 30 min (±20 %), cut short when Spotify reconnects; 29 waits ≥ 5 min;

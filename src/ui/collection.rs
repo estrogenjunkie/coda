@@ -154,12 +154,12 @@ impl CodaApp {
             if following.is_some() {
                 // `.chips`: 14 above, 18 below.
                 let cy = top + HEAD_H + 14.0 + 13.0;
-                let all = fin::chip(ui, &p, pos2(left, cy), Id::new("artists-all"), "All", None, !self.coll.following, false);
-                if all.clicked() {
-                    self.coll.following = false;
-                }
-                if fin::chip(ui, &p, pos2(all.rect.right() + 8.0, cy), Id::new("artists-following"), "Following", None, self.coll.following, false).clicked() {
-                    self.coll.following = true;
+                let all = fin::chip_rect(ui, pos2(left, cy), "All", false);
+                let following = fin::chip_rect(ui, pos2(all.right() + 8.0, cy), "Following", false);
+                let row = [(all, "All", false), (following, "Following", false)];
+                let picked = fin::chip_choice(ui, &p, Id::new("artists-chips"), all.left_top(), &row, Some(usize::from(self.coll.following)));
+                if let Some(k) = picked.iter().position(|r| r.clicked()) {
+                    self.coll.following = k == 1;
                 }
                 y = cy + 13.0 + 18.0;
             }
@@ -213,7 +213,7 @@ impl CodaApp {
         svgicon::paint(ui.painter(), Rect::from_min_size(pos2(dd.right() - 23.0, mid - 6.5), vec2(13.0, 13.0)), "chev", p.text, svgicon::STROKE);
         let options: &[Sort] = if artists { &[Sort::MostLiked, Sort::Recent, Sort::Name] } else { &[Sort::Recent, Sort::Name, Sort::Artist, Sort::MostLiked] };
         Popup::menu(&resp).show(|ui| {
-            ui.set_width(196.0);
+            fin::menu_width(ui);
             fin::menu_label(ui, "Sort by");
             for &o in options {
                 let on = self.coll.sort[k] == o;
@@ -292,7 +292,7 @@ impl CodaApp {
                 uri: None,
                 editable: false,
             };
-            on_top.add(self.paint_sleeve(ui, cover, &sleeve, true, resp.hovered(), 0.2));
+            on_top.add(self.paint_sleeve(ui, cover, &sleeve, true, resp.hovered()));
         } else {
             if !self.images.paint(ui, item.image.as_deref(), cover, 4, p.widget_bg) {
                 svgicon::paint(ui.painter(), cover.shrink(size * 0.32), "album", p.text_weak, svgicon::STROKE);

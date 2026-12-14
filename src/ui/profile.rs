@@ -330,7 +330,7 @@ impl CodaApp {
         let fill = self.prefs.fill_cards;
         let gap = if fill { 16.0 } else { 12.0 };
         let (per_row, cell) = wide::row_fit(x1 - left, list_min(col.width, col.split, fill), gap);
-        // With Bigger cards the sleeve is the whole card; else 76 in 96, the record peeking out in it.
+        // With Bigger cards the sleeve is the whole card; else 76 in 96, room for the record while it plays.
         let cs = if fill { cell } else { (cell * 76.0 / 96.0).round() };
         let shown = if all { mine.len() } else { mine.len().min(per_row * 2) };
         let row_h = cs + 34.0 + 14.0;
@@ -342,7 +342,7 @@ impl CodaApp {
             let resp = ui.interact(hit, Id::new(("profile-list", source.cache_key())), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
             let playing = self.playback.track.is_some() && self.playback.source.as_ref() == Some(source);
             let sleeve = super::sidebar::Sleeve { source: source.clone(), name: name.clone(), image: image.clone(), count: *count, uri: None, editable: true };
-            on_top.add(self.paint_sleeve(ui, cover, &sleeve, playing, resp.hovered(), 0.2));
+            on_top.add(self.paint_sleeve(ui, cover, &sleeve, playing, resp.hovered()));
             let g = one_line(ui, name, medium(if fill { 12.5 } else { 11.5 }), p.text, cell, false);
             let gh = g.size().y;
             ui.painter().galley(pos2(cx, cover.bottom() + 7.0), g, p.text);
@@ -504,7 +504,7 @@ impl CodaApp {
                     let source = Source::Playlist(card.uri.clone());
                     let playing = self.playback.track.is_some() && self.playback.source.as_ref() == Some(&source);
                     let sleeve = super::sidebar::Sleeve { source: source.clone(), name: card.name.clone(), image: card.image.clone(), count: None, uri: None, editable: false };
-                    on_top.add(self.paint_sleeve(ui, cover, &sleeve, playing, resp.hovered(), 0.2));
+                    on_top.add(self.paint_sleeve(ui, cover, &sleeve, playing, resp.hovered()));
                     let g = one_line(ui, &card.name, medium(11.5), p.text, cell, false);
                     ui.painter().galley(pos2(cx, cover.bottom() + 7.0), g, p.text);
                     if resp.clicked() {

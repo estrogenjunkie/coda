@@ -1,5 +1,5 @@
 //! The player bar (the Final design's `.pb`): the playing song on the left, the controls and the seek line in
-//! the middle, the side panel button, volume, sleep timer, mini player and settings on the right. Also the
+//! the middle, the side panel button, volume, mini player and settings on the right. Also the
 //! mini player's pieces (previous / play / next, the heart, the seek row).
 
 use std::time::{Duration, Instant};
@@ -14,29 +14,14 @@ use super::theme::{Palette, bold, regular};
 use super::tracks::one_line;
 use super::util::fmt_ms;
 use super::CodaApp;
-use crate::model::{Command, PlayStatus, RepeatMode, SleepTimer, SleepTimerState};
+use crate::model::{Command, PlayStatus, RepeatMode};
 
 pub const BAR_HEIGHT: f32 = 72.0;
 const VOLUME_DEBOUNCE: Duration = Duration::from_millis(120);
-/// Sleep timer lengths offered in its menu, in minutes.
-const SLEEP_MINUTES: [u32; 5] = [15, 30, 45, 60, 90];
 
 /// An instant old enough that a debounced volume change is sent right away.
 pub(super) fn due_now() -> Instant {
     Instant::now().checked_sub(VOLUME_DEBOUNCE).unwrap_or_else(Instant::now)
-}
-
-/// Remaining sleep-timer time as minutes and seconds (`90:00`, `4:05`), or "song end".
-pub(super) fn sleep_timer_label(state: SleepTimerState, now: Instant) -> String {
-    match state {
-        SleepTimerState::Until(at) => {
-            let left = at.saturating_duration_since(now);
-            // Round up, so "0:00" only shows once the time is really up.
-            let secs = left.as_secs() + u64::from(left.subsec_nanos() > 0);
-            format!("{}:{:02}", secs / 60, secs % 60)
-        }
-        SleepTimerState::EndOfTrack => "song end".to_owned(),
-    }
 }
 
 /// What the volume box did in a pass.
@@ -340,8 +325,8 @@ impl CodaApp {
         }
     }
 
-    /// Right, laid out from the right edge: settings, mini player and sleep (wide) or settings and
-    /// "more" (medium), the volume line (80, or 54; 6 before it and 2 after), the mute button and the side
+    /// Right, laid out from the right edge: settings, mini player and Now playing (wide) or settings
+    /// and "more" (medium), the volume line (80, or 54; 6 before it and 2 after), the mute button and the side
     /// panel button.
     fn bar_right(&mut self, ui: &mut Ui, rt: Rect, l: &Layout, medium: bool) {
         let p = self.palette;
@@ -357,7 +342,7 @@ impl CodaApp {
         }
         if medium {
             let more = fin::ib(ui, &p, next(&mut x, 30.0), Id::new("bar-more"), "more", Look::Plain, "More");
-            self.sleep_and_mini_menu(ui, &more, true);
+            self.more_menu(ui, &more);
         } else {
             let mini = next(&mut x, 30.0);
             if fin::ib(ui, &p, mini, Id::new("bar-mini"), "mini", Look::Plain, "Mini player (Ctrl+M)").clicked() {
@@ -368,12 +353,6 @@ impl CodaApp {
                 let ctx = ui.ctx().clone();
                 self.toggle_stage(&ctx);
             }
-            let tip = match self.sleep_timer {
-                Some(state) => format!("Sleep timer: stops in {}", sleep_timer_label(state, Instant::now())),
-                None => "Sleep timer".to_owned(),
-            };
-            let sleep = fin::ib(ui, &p, next(&mut x, 30.0), Id::new("bar-sleep"), "sleep", Look::on(self.sleep_timer.is_some()), &tip);
-            self.sleep_and_mini_menu(ui, &sleep, false);
         }
         x -= 6.0;
         let vol_w = if medium { 54.0 } else { 80.0 };
@@ -467,7 +446,6 @@ impl CodaApp {
         self.send(Command::SetRepeat(next));
     }
 
-    /// The sleep timer menu on `resp` (with the mini player first when `with_mini`, for "more").
     /// The volume box, while one is open, over `area` (the mute button and the volume line).
     pub(super) fn volume_box_ui(&mut self, ui: &Ui, area: Rect) {
         let Some(mut text) = self.volume_box.take() else { return };
@@ -482,10 +460,9 @@ impl CodaApp {
         }
     }
 
-    fn sleep_and_mini_menu(&mut self, ui: &mut Ui, resp: &egui::Response, with_mini: bool) {
-        let active = self.sleep_timer;
-        let has_track = self.playback.track.is_some();
-        let mut choice: Option<Option<SleepTimer>> = None;
+    /// The "more" menu on `resp` (medium widths): the mini player, Now playing and, while the Discord
+    /// status is on, Hide from Discord.
+    fn more_menu(&mut self, ui: &mut Ui, resp: &egui::Response) {
         let (mut mini, mut stage) = (false, false);
         let (discord_on, mut hide_discord) = (self.prefs.discord_status, false);
         let hidden = self.prefs.discord_hidden;
@@ -493,37 +470,14 @@ impl CodaApp {
             .align(RectAlign::TOP_END)
             .align_alternatives(&[RectAlign::TOP_START, RectAlign::BOTTOM_END])
             .show(|ui| {
-                ui.set_width(200.0);
-                if with_mini {
-                    if fin::menu_item(ui, Some("mini"), "Mini player", Some("Ctrl+M"), false, true).clicked() {
-                        mini = true;
-                        ui.close();
-                    }
-                    if fin::menu_item(ui, Some("view"), "Now playing", Some("Ctrl+I"), false, true).clicked() {
-                        stage = true;
-                        ui.close();
-                    }
-                    fin::menu_sep(ui);
-                }
-                fin::menu_label(ui, "Stop playing after");
-                for minutes in SLEEP_MINUTES {
-                    if fin::menu_item(ui, Some("sleep"), &format!("{minutes} minutes"), None, false, true).clicked() {
-                        choice = Some(Some(SleepTimer::Minutes(minutes)));
-                        ui.close();
-                    }
-                }
-                let end = fin::menu_item(ui, Some("note"), "End of this song", None, false, has_track);
-                let end = if has_track { end } else { end.on_hover_text("Play something first") };
-                if end.clicked() {
-                    choice = Some(Some(SleepTimer::EndOfTrack));
+                fin::menu_width(ui);
+                if fin::menu_item(ui, Some("mini"), "Mini player", Some("Ctrl+M"), false, true).clicked() {
+                    mini = true;
                     ui.close();
                 }
-                if active.is_some() {
-                    fin::menu_sep(ui);
-                    if fin::menu_item(ui, Some("x"), "Turn off", None, false, true).clicked() {
-                        choice = Some(None);
-                        ui.close();
-                    }
+                if fin::menu_item(ui, Some("view"), "Now playing", Some("Ctrl+I"), false, true).clicked() {
+                    stage = true;
+                    ui.close();
                 }
                 if discord_on {
                     fin::menu_sep(ui);
@@ -543,14 +497,6 @@ impl CodaApp {
         if stage {
             let ctx = ui.ctx().clone();
             self.toggle_stage(&ctx);
-        }
-        if let Some(timer) = choice {
-            // Show the choice at once; the controller confirms it with Event::SleepTimer.
-            self.sleep_timer = timer.map(|t| match t {
-                SleepTimer::Minutes(m) => SleepTimerState::Until(Instant::now() + Duration::from_secs(u64::from(m) * 60)),
-                SleepTimer::EndOfTrack => SleepTimerState::EndOfTrack,
-            });
-            self.send(Command::SetSleepTimer(timer));
         }
     }
 
@@ -609,17 +555,6 @@ mod tests {
         // At the window's edge it stays inside.
         let edge = Rect::from_min_size(pos2(940.0, 700.0), vec2(54.0, 18.0));
         assert_eq!(bubble_rect(edge, 100.0, size, screen).right(), 996.0);
-    }
-
-    #[test]
-    fn sleep_timer_label_counts_down_in_whole_seconds() {
-        let now = Instant::now();
-        let at = |ms| SleepTimerState::Until(now + Duration::from_millis(ms));
-        assert_eq!(sleep_timer_label(at(90_000), now), "1:30");
-        assert_eq!(sleep_timer_label(at(89_100), now), "1:30");
-        assert_eq!(sleep_timer_label(at(0), now), "0:00");
-        assert_eq!(sleep_timer_label(at(90 * 60_000), now), "90:00");
-        assert_eq!(sleep_timer_label(SleepTimerState::EndOfTrack, now), "song end");
     }
 
     use crate::config::ThemeMode;

@@ -723,8 +723,11 @@ pub struct Settings {
     /// No longer read: the side panel is open or closed at every width by `show_rules_panel`. Kept so
     /// older builds reading this file find it.
     pub panel_medium: bool,
-    /// The side panel shows the turntable (Ctrl+D).
+    /// No longer read: the side panel had a turntable (Ctrl+D). Kept so older files still load.
     pub panel_record: bool,
+    /// The side panel's header takes a soft tint from the playing song's cover (else the theme's
+    /// panel colour, custom colours included).
+    pub panel_tint: bool,
     /// Liked Songs sits in the sidebar's Pinned section (else first under Playlists).
     pub liked_pinned: bool,
     /// How the Friends tab shows your links and your friends (files from before it: Card).
@@ -759,6 +762,8 @@ pub struct Settings {
     pub main_window_maximized: bool,
     /// The Now playing view's window size as it was left (logical pixels).
     pub stage_window_size: Option<[f32; 2]>,
+    /// The Now playing view's window stays over every other window ("Pin on top" in its menu).
+    pub stage_on_top: bool,
 
     // --- Updates (UI-owned) ---
     /// Look for a new Coda on GitHub once a day.
@@ -847,6 +852,7 @@ impl Default for Settings {
             sidebar_folded: false,
             panel_medium: false,
             panel_record: true,
+            panel_tint: false,
             liked_pinned: true,
             friends_layout: FriendsLayout::default(),
             friends_links_open: false,
@@ -858,6 +864,7 @@ impl Default for Settings {
             main_window_rect: None,
             main_window_maximized: false,
             stage_window_size: None,
+            stage_on_top: false,
             check_updates: true,
             skipped_updates: Vec::new(),
             update_remind_after: 0,
@@ -1289,6 +1296,16 @@ mod tests {
             let back: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
             assert_eq!(back, s);
         }
+    }
+
+    #[test]
+    fn now_playing_is_not_pinned_in_older_files_and_the_pin_is_kept() {
+        // Older files (one still naming the sleep timer, which is gone) load, unpinned.
+        let old = Settings::from_partial(br#"{"volume":40,"sleep_timer":{"Minutes":30}}"#);
+        assert_eq!((old.stage_on_top, old.volume), (false, 40));
+        let s = Settings { stage_on_top: true, ..Settings::default() };
+        let back: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert!(back.stage_on_top);
     }
 
     #[test]

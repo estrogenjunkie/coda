@@ -13,7 +13,7 @@
 
 use std::f32::consts::FRAC_PI_2;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 /// The shape of a ramp between its two gains.
@@ -24,8 +24,6 @@ pub(super) enum Curve {
     /// Equal-power crossfade shape: a fade-in follows sin, a fade-out cos, so a fade-in and a
     /// fade-out running side by side keep the overall loudness steady.
     EqualPower,
-    /// Straight line on the volume slider's cubic taper (amplitude = x³): sounds evenly paced.
-    Perceptual,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -62,11 +60,6 @@ impl Ramp {
                 // Scaled so a full 1 -> 0 ramp is cos and a full 0 -> 1 ramp is sin.
                 let shaped = if self.to < self.from { 1.0 - (t * FRAC_PI_2).cos() } else { (t * FRAC_PI_2).sin() };
                 self.from + (self.to - self.from) * shaped
-            }
-            Curve::Perceptual => {
-                let (a, b) = (self.from.cbrt(), self.to.cbrt());
-                let x = a + (b - a) * t;
-                x * x * x
             }
         }
     }
@@ -165,35 +158,27 @@ impl GainControl {
     }
 }
 
-/// The gain one output (player) applies while playing: its own crossfade envelope times the
-/// engine-wide fade (sleep timer) envelope.
+/// The gain one output (player) applies while playing: its crossfade envelope.
 #[derive(Debug)]
 pub(super) struct OutputGain {
     /// Crossfade envelope of this output.
     pub(super) own: GainControl,
-    /// Shared by all outputs.
-    pub(super) global: Arc<GainControl>,
 }
 
 impl OutputGain {
-    pub(super) fn new(global: Arc<GainControl>) -> Self {
-        Self { own: GainControl::new(1.0), global }
+    pub(super) fn new() -> Self {
+        Self { own: GainControl::new(1.0) }
     }
 
     /// The gain to play at now, or `None` to keep the previous one (see [`GainControl::sample`]).
-    /// Costs two atomic loads while both envelopes rest at 1.0. An envelope at rest is never
-    /// locked, so outputs crossfading with each other don't compete for the shared `global` one.
+    /// Costs one atomic load while the envelope rests at 1.0, and never locks it then.
     pub(super) fn current(&self) -> Option<f32> {
-        if self.own.is_unity() && self.global.is_unity() {
-            return Some(1.0);
-        }
-        let now = Instant::now();
-        Some(self.own.sample_unless_unity(now)? * self.global.sample_unless_unity(now)?)
+        self.own.sample_unless_unity(Instant::now())
     }
 
     /// The gain last seen or set, for when [`current`](Self::current) can't tell right now.
     pub(super) fn last_known(&self) -> f32 {
-        self.own.last() * self.global.last()
+        self.own.last()
     }
 }
 
@@ -210,7 +195,7 @@ mod tests {
     #[test]
     fn ramps_reach_their_endpoints() {
         let t0 = Instant::now();
-        for curve in [Curve::Linear, Curve::EqualPower, Curve::Perceptual] {
+        for curve in [Curve::Linear, Curve::EqualPower] {
             let down = Ramp::new(1.0, 0.0, t0, SECOND, curve);
             assert_eq!(down.value_at(t0), 1.0, "{curve:?}");
             assert_eq!(down.value_at(at(t0, 1000)), 0.0, "{curve:?}");
@@ -226,7 +211,7 @@ mod tests {
     #[test]
     fn ramps_are_monotonic() {
         let t0 = Instant::now();
-        for curve in [Curve::Linear, Curve::EqualPower, Curve::Perceptual] {
+        for curve in [Curve::Linear, Curve::EqualPower] {
             let down = Ramp::new(1.0, 0.0, t0, SECOND, curve);
             let up = Ramp::new(0.2, 0.9, t0, SECOND, curve);
             let (mut last_down, mut last_up) = (f32::MAX, f32::MIN);
@@ -252,14 +237,6 @@ mod tests {
     }
 
     #[test]
-    fn perceptual_fade_follows_the_volume_taper() {
-        let t0 = Instant::now();
-        let fade = Ramp::new(1.0, 0.0, t0, SECOND, Curve::Perceptual);
-        // Half way along the slider is 1/8 amplitude (about -18 dB), like the volume control.
-        assert!((fade.value_at(at(t0, 500)) - 0.125).abs() < 1e-4);
-    }
-
-    #[test]
     fn retargeting_mid_ramp_starts_from_the_current_gain() {
         let control = GainControl::new(1.0);
         assert!(control.is_unity());
@@ -276,19 +253,15 @@ mod tests {
 
     #[test]
     fn unity_is_detected_again_once_a_ramp_ends() {
-        let global = Arc::new(GainControl::new(1.0));
-        let output = OutputGain::new(global.clone());
+        let output = OutputGain::new();
         assert_eq!(output.current(), Some(1.0));
         output.own.set(0.5);
         assert_eq!(output.current(), Some(0.5));
-        global.set(0.5);
-        assert_eq!(output.current(), Some(0.25));
         output.own.ramp_to(1.0, Duration::from_millis(1), Curve::EqualPower);
-        global.ramp_to(1.0, Duration::from_millis(1), Curve::Perceptual);
         std::thread::sleep(Duration::from_millis(5));
         assert_eq!(output.current(), Some(1.0));
-        // The reader noticed the rest state, so the next read skips the locks.
-        assert!(output.own.is_unity() && global.is_unity());
+        // The reader noticed the rest state, so the next read skips the lock.
+        assert!(output.own.is_unity());
     }
 
     #[test]
@@ -302,21 +275,17 @@ mod tests {
 
     #[test]
     fn an_envelope_at_rest_is_never_locked() {
-        // Two outputs crossfading share `global`, which rests at 1.0: a reader must not need it.
-        let global = Arc::new(GainControl::new(1.0));
-        let output = OutputGain::new(global.clone());
-        output.own.set(0.25);
-        let held = global.hold();
-        assert_eq!(output.current(), Some(0.25));
+        let output = OutputGain::new();
+        let held = output.own.hold();
+        assert_eq!(output.current(), Some(1.0), "at rest: no lock needed");
         drop(held);
         // A busy envelope that is not at rest: the last known gain stands in.
+        output.own.set(0.25);
         let held = output.own.hold();
         assert_eq!(output.current(), None);
         assert_eq!(output.last_known(), 0.25);
         drop(held);
-        global.set(0.5);
-        assert_eq!(output.current(), Some(0.125));
-        assert_eq!(output.last_known(), 0.125);
+        assert_eq!(output.current(), Some(0.25));
     }
 
     #[test]

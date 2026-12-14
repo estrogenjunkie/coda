@@ -1,8 +1,9 @@
 //! A song's right-click menu in the Final design (`.menu.ctx`): the song on top, then Add to playlist
 //! (a submenu with a search box, New playlist and every playlist, "Added" on the ones that have it),
-//! Add to queue, Play next, Go to album, Go to artist, Show lyrics, Like, Block and Copy link, the
-//! ones with a shortcut showing it. The same keys work on the selected song (or the playing one)
-//! without the menu.
+//! Add to queue, Play next, Go to album, Go to artist, Go to playlist and Show lyrics (the playing
+//! song's), Like, Block and Copy link, the ones with a shortcut showing it. In the Now playing view
+//! the view's own rows follow: Pin on top and Back. The same keys work on the selected song (or the
+//! playing one) without the menu.
 
 use std::collections::HashSet;
 use egui::{Align2, Color32, CornerRadius, CursorIcon, Id, Key, Modifiers, Order, Pos2, Rect, Sense, Shadow, Stroke, StrokeKind, Ui, pos2, vec2};
@@ -16,13 +17,17 @@ use super::CodaApp;
 use crate::model::{Command, Source, TrackInfo};
 use crate::text::{contains_folded, fold};
 
-/// `.menu`: 240 wide (the submenu 214), 4 inside, rows of 28, lines with 4 above and below.
-const MENU_W: f32 = 240.0;
-const SUB_W: f32 = 214.0;
-const PAD: f32 = 4.0;
-const ITEM_H: f32 = 28.0;
-const SEP_H: f32 = 9.0;
-const HEAD_H: f32 = 47.0;
+// Every menu's sizes, shared (`fin::MENU_*`): this menu and its Add to playlist submenu are drawn by
+// hand, the others by `fin::menu_item`.
+use super::fin::{MENU_HEAD as HEAD_H, MENU_ICON as ICON, MENU_ICON_X as ICON_X, MENU_KEY_R as KEY_R, MENU_PAD as PAD, MENU_ROW as ITEM_H, MENU_SEP as SEP_H, MENU_TEXT_X as TEXT_X, MENU_W};
+/// Kept off the window's edges by this much.
+const EDGE: f32 = 6.0;
+/// The Add to playlist submenu: the same sizes; its search box a row and a little.
+const SUB_W: f32 = MENU_W;
+const SUB_PAD: f32 = PAD;
+const SUB_ITEM_H: f32 = ITEM_H;
+const SUB_SEP_H: f32 = SEP_H;
+const FIND_H: f32 = 26.0;
 /// The submenu's list shows this many playlists before it scrolls.
 const SUB_ROWS: usize = 7;
 
@@ -42,6 +47,11 @@ pub(super) struct SongMenu {
     held: Option<HashSet<String>>,
     /// Passes drawn: the click that opened it must not close it.
     passes: u32,
+    /// How far its rows are scrolled, when the window is too short for all of them.
+    scroll: f32,
+    /// The button it was opened from (the Now playing card's ··· or +): it stays beside it as the
+    /// window is resized.
+    button: Option<Id>,
 }
 
 /// What a menu row does.
@@ -59,14 +69,36 @@ enum Item {
     RemoveHere,
     /// YouTube sound: pick another video for the song.
     WrongSong,
+    /// The playing song: the list it plays from (its playlist, album, artist, Liked Songs or mix).
+    Source,
+    /// The Now playing view: keep the window over every other window, or not.
+    Pin,
+    /// The Now playing view: back to the full window.
+    Back,
     Sep,
 }
 
 impl CodaApp {
     /// Opens the menu for `track` at `at` (the pointer, usually).
     pub(super) fn open_song_menu(&mut self, track: &TrackInfo, at: Pos2, from: Option<Source>) {
-        self.song_menu = Some(SongMenu { track: track.clone(), tracks: vec![track.clone()], at, from, sub: false, find: String::new(), held: None, passes: 0 });
+        self.song_menu = Some(SongMenu { track: track.clone(), tracks: vec![track.clone()], at, from, sub: false, find: String::new(), held: None, passes: 0, scroll: 0.0, button: None });
         self.ask_held();
+    }
+
+    /// Marks the open menu as opened from `button`: [`keep_song_menu_at`](Self::keep_song_menu_at)
+    /// keeps it beside it.
+    pub(super) fn song_menu_from(&mut self, button: Id) {
+        if let Some(m) = self.song_menu.as_mut() {
+            m.button = Some(button);
+        }
+    }
+
+    /// The open menu, if opened from `button`, goes on opening at `at` (the button's place this pass):
+    /// a resized window moves the button, and the menu with it.
+    pub(super) fn keep_song_menu_at(&mut self, button: Id, at: Pos2) {
+        if let Some(m) = self.song_menu.as_mut().filter(|m| m.button == Some(button)) {
+            m.at = at;
+        }
     }
 
     /// Asks which playlists hold the open menu's songs (the answer comes as an event).
@@ -98,7 +130,7 @@ impl CodaApp {
     /// Opens the menu for several songs (the picked ones).
     pub(super) fn open_songs_menu(&mut self, tracks: Vec<TrackInfo>, at: Pos2, from: Option<Source>) {
         let Some(first) = tracks.first().cloned() else { return };
-        self.song_menu = Some(SongMenu { track: first, tracks, at, from, sub: false, find: String::new(), held: None, passes: 0 });
+        self.song_menu = Some(SongMenu { track: first, tracks, at, from, sub: false, find: String::new(), held: None, passes: 0, scroll: 0.0, button: None });
         self.ask_held();
     }
 
@@ -107,37 +139,24 @@ impl CodaApp {
         if self.song_menu.is_none()
             && let Some(t) = self.playback.track.clone()
         {
-            self.song_menu = Some(SongMenu { track: t.clone(), tracks: vec![t], at, from: None, sub: true, find: String::new(), held: None, passes: 0 });
+            self.song_menu = Some(SongMenu { track: t.clone(), tracks: vec![t], at, from: None, sub: true, find: String::new(), held: None, passes: 0, scroll: 0.0, button: None });
         }
     }
 
     /// The menu's rows for this song.
     fn menu_items(&self, m: &SongMenu) -> Vec<Item> {
-        let current = self.playback.track.as_ref().is_some_and(|c| c.uri == m.track.uri);
         let removable = match &m.from {
             Some(Source::Playlist(uri)) => self.playlist(uri).is_some_and(|pl| pl.editable),
             _ => false,
         };
-        if m.tracks.len() > 1 {
-            // Several songs: what can be done to all of them.
-            let mut items = vec![Item::AddTo, Item::Queue, Item::PlayNext, Item::Sep, Item::Like, Item::Block, Item::Link];
-            if removable {
-                items.extend([Item::Sep, Item::RemoveHere]);
-            }
-            return items;
-        }
-        let mut items = vec![Item::AddTo, Item::Queue, Item::PlayNext, Item::Sep, Item::Album, Item::Artist];
-        if current {
-            items.push(Item::Lyrics);
-        }
-        items.extend([Item::Sep, Item::Like, Item::Block, Item::Link]);
-        if self.sound_source() == crate::config::SoundSource::YouTube && likeable(&m.track) {
-            items.push(Item::WrongSong);
-        }
-        if removable {
-            items.extend([Item::Sep, Item::RemoveHere]);
-        }
-        items
+        let shape = MenuShape {
+            many: m.tracks.len() > 1,
+            current: self.playback.track.as_ref().is_some_and(|c| c.uri == m.track.uri),
+            removable,
+            wrong_song: self.sound_source() == crate::config::SoundSource::YouTube && likeable(&m.track),
+            stage: self.stage.open,
+        };
+        menu_rows(shape)
     }
 
     /// Draws the open menu (once a pass, over everything) and does what was picked.
@@ -146,11 +165,19 @@ impl CodaApp {
         let p = self.palette;
         m.passes += 1;
         let items = self.menu_items(&m);
-        let h = PAD * 2.0 + HEAD_H + 4.0 + items.iter().map(|i| if *i == Item::Sep { SEP_H } else { ITEM_H }).sum::<f32>();
+        let h = menu_height(&items);
         let screen = ctx.content_rect();
-        let x = if m.at.x + MENU_W > screen.right() - 6.0 { (m.at.x - MENU_W).max(screen.left() + 6.0) } else { m.at.x };
-        let y = if m.at.y + h > screen.bottom() - 6.0 { (m.at.y - h).max(screen.top() + 6.0) } else { m.at.y };
-        let menu = Rect::from_min_size(pos2(x, y), vec2(MENU_W, h));
+        // Always inside the window, worked out again each pass (the window may be resized): scrolled
+        // when the window is too short for all of it.
+        let menu = place(m.at, h, screen);
+        let most = (h - menu.height()).max(0.0);
+        if ctx.input(|i| i.pointer.hover_pos()).is_some_and(|at| menu.contains(at)) {
+            m.scroll -= ctx.input(|i| i.smooth_scroll_delta.y);
+        }
+        m.scroll = m.scroll.clamp(0.0, most);
+        let top = menu.top() - m.scroll;
+        let can_go = self.playing_source().is_some();
+        let pinned = self.prefs.stage_on_top;
         // Several songs: liked (blocked) when all of them are.
         let liked = m.tracks.iter().filter(|t| likeable(t)).all(|t| self.liked.contains(&t.uri));
         let blocked = m.tracks.iter().all(|t| self.blocked.contains(&t.uri));
@@ -165,21 +192,24 @@ impl CodaApp {
             let (_, bg) = ui.allocate_exact_size(menu.size(), Sense::click());
             let _ = bg;
             paint_box(ui, menu);
+            // What scrolled out of the box is cut off.
+            let inside = menu.shrink(1.0);
+            ui.set_clip_rect(inside.intersect(ui.clip_rect()));
             // The song: cover, name, artists and album.
-            let head = Rect::from_min_size(menu.min + vec2(PAD, PAD), vec2(MENU_W - PAD * 2.0, HEAD_H));
-            let cover = Rect::from_min_size(pos2(head.left() + 8.0, head.top() + 6.0), vec2(32.0, 32.0));
+            let head = Rect::from_min_size(pos2(menu.left() + PAD, top + PAD), vec2(MENU_W - PAD * 2.0, HEAD_H));
+            let cover = Rect::from_min_size(pos2(head.left() + 7.0, head.center().y - 13.0), vec2(26.0, 26.0));
             if !self.images.paint(ui, m.track.cover_small.as_deref(), cover, 3, p.widget_bg) {
-                svgicon::paint(ui.painter(), cover.shrink(9.0), "note", p.text_weak, svgicon::STROKE);
+                svgicon::paint(ui.painter(), cover.shrink(7.0), "note", p.text_weak, svgicon::STROKE);
             }
             let tx = cover.right() + 10.0;
-            let tw = head.right() - 8.0 - tx;
+            let tw = head.right() - 7.0 - tx;
             let (name, sub) = if many > 1 {
                 (format!("{many} songs"), "Picked in this list".to_owned())
             } else {
                 (m.track.name.clone(), format!("{} · {}", m.track.artist_line(), m.track.album))
             };
-            let t = one_line(ui, &name, bold(12.0), p.text_strong, tw, false);
-            let s = one_line(ui, &sub, regular(11.0), p.text_weak, tw, false);
+            let t = one_line(ui, &name, bold(11.5), p.text_strong, tw, false);
+            let s = one_line(ui, &sub, regular(10.0), p.text_weak, tw, false);
             let th = t.size().y;
             let block_h = th + 1.0 + s.size().y;
             let ty = cover.center().y - block_h / 2.0;
@@ -190,14 +220,19 @@ impl CodaApp {
             let mut iy = head.bottom() + 4.0;
             for item in &items {
                 if *item == Item::Sep {
-                    ui.painter().hline((menu.left() + PAD + 6.0)..=(menu.right() - PAD - 6.0), iy + 4.0, Stroke::new(1.0, p.border));
+                    ui.painter().hline((menu.left() + PAD + fin::MENU_LINE_IN)..=(menu.right() - PAD - fin::MENU_LINE_IN), iy + SEP_H / 2.0, Stroke::new(1.0, p.border));
                     iy += SEP_H;
                     continue;
                 }
                 let row = Rect::from_min_size(pos2(menu.left() + PAD, iy), vec2(MENU_W - PAD * 2.0, ITEM_H));
-                let resp = ui.interact(row, Id::new(("song-menu-item", *item as u8)), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
+                // Go to playlist stays, greyed, while nothing plays from a list (listening along).
+                let enabled = *item != Item::Source || can_go;
+                // Only its part in view takes the mouse.
+                let hit = row.intersect(inside);
+                let resp = ui.interact(hit, Id::new(("song-menu-item", *item as u8)), if enabled && hit.height() > 0.0 { Sense::click() } else { Sense::hover() });
+                let resp = if enabled { resp.on_hover_cursor(CursorIcon::PointingHand) } else { resp.on_hover_text("Not playing from a list") };
                 let open_sub = *item == Item::AddTo && m.sub;
-                let hot = resp.hovered() || open_sub;
+                let hot = enabled && (resp.hovered() || open_sub);
                 if hot {
                     ui.painter().rect_filled(row, CornerRadius::same(6), p.widget_hover_bg);
                 }
@@ -213,19 +248,28 @@ impl CodaApp {
                     Item::Link => ("link", if many > 1 { "Copy links" } else { "Copy link" }, "Ctrl+C"),
                     Item::RemoveHere => ("x", "Remove from this playlist", ""),
                     Item::WrongSong => ("refresh", "Wrong song? Pick another", ""),
+                    Item::Source => ("lib", "Go to playlist", ""),
+                    Item::Pin => ("pin", "Pin on top", ""),
+                    Item::Back => ("chev", "Back", "Esc"),
                     Item::Sep => unreachable!(),
                 };
-                let icon_c = if hot { p.text } else { p.text_weak };
-                svgicon::paint(ui.painter(), Rect::from_min_size(pos2(row.left() + 10.0, row.center().y - 6.5), vec2(13.0, 13.0)), icon, icon_c, svgicon::STROKE);
-                ui.painter().text(pos2(row.left() + 33.0, row.center().y), Align2::LEFT_CENTER, label, regular(12.0), if hot { p.text_strong } else { p.text });
+                let icon_c = if !enabled { p.text_faint } else if hot { p.text } else { p.text_weak };
+                let text_c = if !enabled { p.text_faint } else if hot { p.text_strong } else { p.text };
+                let small = |x: f32| Rect::from_min_size(pos2(x, row.center().y - ICON / 2.0), vec2(ICON, ICON));
+                svgicon::paint(ui.painter(), small(row.left() + ICON_X), icon, icon_c, svgicon::STROKE);
+                ui.painter().text(pos2(row.left() + TEXT_X, row.center().y), Align2::LEFT_CENTER, label, regular(fin::MENU_TEXT), text_c);
+                // Pin on top: a check while it is on.
+                if *item == Item::Pin && pinned {
+                    svgicon::paint(ui.painter(), small(row.right() - KEY_R - ICON), "check", p.accent_ink, svgicon::STROKE);
+                }
                 if *item == Item::AddTo {
-                    svgicon::paint(ui.painter(), Rect::from_min_size(pos2(row.right() - 10.0 - 13.0, row.center().y - 6.5), vec2(13.0, 13.0)), "chevr", p.text_weak, svgicon::STROKE);
+                    svgicon::paint(ui.painter(), small(row.right() - KEY_R - ICON), "chevr", p.text_weak, svgicon::STROKE);
                     if resp.hovered() || resp.clicked() {
                         m.sub = true;
                     }
                 } else {
                     if !key.is_empty() {
-                        ui.painter().text(pos2(row.right() - 10.0, row.center().y), Align2::RIGHT_CENTER, key, regular(10.5), p.text_weak);
+                        ui.painter().text(pos2(row.right() - KEY_R, row.center().y), Align2::RIGHT_CENTER, key, regular(fin::MENU_KEY), p.text_weak);
                     }
                     if resp.hovered() {
                         m.sub = false;
@@ -247,58 +291,60 @@ impl CodaApp {
         {
             let playlists = self.sub_playlists(&m);
             let rows = playlists.len().min(SUB_ROWS);
-            let sh = PAD * 2.0 + 34.0 + ITEM_H + SEP_H + rows.max(1) as f32 * ITEM_H;
+            // Never taller than the window: its list scrolls.
+            let sh = (SUB_PAD * 2.0 + 2.0 + FIND_H + 4.0 + SUB_ITEM_H + SUB_SEP_H + rows.max(1) as f32 * SUB_ITEM_H).min(screen.height() - 2.0 * EDGE);
             let right_side = menu.right() + 5.0 + SUB_W <= screen.right() - 6.0;
             let sx = if right_side { menu.right() + 5.0 } else { menu.left() - 5.0 - SUB_W };
-            let sy = (row.top() - PAD - 3.0).min(screen.bottom() - 6.0 - sh).max(screen.top() + 6.0);
+            let sy = (row.top() - SUB_PAD - 3.0).min(screen.bottom() - 6.0 - sh).max(screen.top() + 6.0);
             let sub = Rect::from_min_size(pos2(sx, sy), vec2(SUB_W, sh));
             egui::Area::new(Id::new("song-menu-sub")).order(Order::Foreground).fixed_pos(sub.min).fade_in(false).interactable(true).show(ctx, |ui| {
                 let (_, bg) = ui.allocate_exact_size(sub.size(), Sense::click());
                 sub_hovered = bg.hovered() || ui.rect_contains_pointer(sub);
                 paint_box(ui, sub);
-                let find = Rect::from_min_size(sub.min + vec2(PAD + 2.0, PAD + 2.0), vec2(SUB_W - PAD * 2.0 - 4.0, 28.0));
+                let find = Rect::from_min_size(sub.min + vec2(SUB_PAD + 2.0, SUB_PAD + 2.0), vec2(SUB_W - SUB_PAD * 2.0 - 4.0, FIND_H));
                 fin::search_box(ui, &p, find, Id::new("song-menu-find"), &mut m.find, "Find playlist", "");
                 let mut iy = find.bottom() + 4.0;
-                let row = Rect::from_min_size(pos2(sub.left() + PAD, iy), vec2(SUB_W - PAD * 2.0, ITEM_H));
+                let row = Rect::from_min_size(pos2(sub.left() + SUB_PAD, iy), vec2(SUB_W - SUB_PAD * 2.0, SUB_ITEM_H));
                 let resp = ui.interact(row, Id::new("song-menu-new"), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
                 if resp.hovered() {
                     ui.painter().rect_filled(row, CornerRadius::same(6), p.widget_hover_bg);
                 }
-                svgicon::paint(ui.painter(), Rect::from_min_size(pos2(row.left() + 10.0, row.center().y - 6.5), vec2(13.0, 13.0)), "plus", p.text_weak, svgicon::STROKE);
-                ui.painter().text(pos2(row.left() + 33.0, row.center().y), Align2::LEFT_CENTER, "New playlist…", regular(12.0), p.text);
+                svgicon::paint(ui.painter(), Rect::from_min_size(pos2(row.left() + ICON_X, row.center().y - ICON / 2.0), vec2(ICON, ICON)), "plus", p.text_weak, svgicon::STROKE);
+                ui.painter().text(pos2(row.left() + TEXT_X, row.center().y), Align2::LEFT_CENTER, "New playlist…", regular(fin::MENU_TEXT), p.text);
                 if resp.clicked() {
                     new_playlist = true;
                 }
-                iy += ITEM_H;
-                ui.painter().hline((sub.left() + PAD + 6.0)..=(sub.right() - PAD - 6.0), iy + 4.0, Stroke::new(1.0, p.border));
-                iy += SEP_H;
-                let list = Rect::from_min_max(pos2(sub.left() + PAD, iy), pos2(sub.right() - PAD, sub.bottom() - PAD));
+                iy += SUB_ITEM_H;
+                ui.painter().hline((sub.left() + SUB_PAD + fin::MENU_LINE_IN)..=(sub.right() - SUB_PAD - fin::MENU_LINE_IN), iy + SUB_SEP_H / 2.0, Stroke::new(1.0, p.border));
+                iy += SUB_SEP_H;
+                let list = Rect::from_min_max(pos2(sub.left() + SUB_PAD, iy), pos2(sub.right() - SUB_PAD, sub.bottom() - SUB_PAD));
                 let mut child = ui.new_child(egui::UiBuilder::new().max_rect(list));
                 child.set_clip_rect(list);
                 egui::ScrollArea::vertical().id_salt("song-menu-list").max_height(list.height()).auto_shrink(false).show(&mut child, |ui| {
                     ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
                     if playlists.is_empty() {
                         ui.add_space(6.0);
-                        ui.label(egui::RichText::new("No playlists match").font(regular(11.5)).color(p.text_weak));
+                        ui.label(egui::RichText::new("No playlists match").font(regular(fin::MENU_TEXT)).color(p.text_weak));
                     }
                     for (source, name, image, has, can) in &playlists {
-                        let (r, resp) = ui.allocate_exact_size(vec2(list.width(), ITEM_H), if *can { Sense::click() } else { Sense::hover() });
+                        let (r, resp) = ui.allocate_exact_size(vec2(list.width(), SUB_ITEM_H), if *can { Sense::click() } else { Sense::hover() });
                         if resp.hovered() && *can {
                             ui.painter().rect_filled(r, CornerRadius::same(6), p.widget_hover_bg);
                         }
-                        let pic = Rect::from_min_size(pos2(r.left() + 8.0, r.center().y - 9.0), vec2(18.0, 18.0));
+                        // A 16 cover where the other rows have their icon; the name where their words start.
+                        let pic = Rect::from_min_size(pos2(r.left() + 8.0, r.center().y - 8.0), vec2(16.0, 16.0));
                         if *source == Source::LikedSongs {
                             ui.painter().rect_filled(pic, CornerRadius::same(2), liked_color(&p));
                             svgicon::paint(ui.painter(), pic.shrink(4.0), "heartf", Color32::WHITE, svgicon::STROKE);
                         } else if !self.images.paint(ui, image.as_deref(), pic, 2, p.widget_bg) {
                             svgicon::paint(ui.painter(), pic.shrink(3.0), "note", p.text_weak, svgicon::STROKE);
                         }
-                        let right = if *has { r.right() - 64.0 } else { r.right() - 8.0 };
-                        let g = one_line(ui, name, regular(12.0), if *can { p.text } else { p.text_faint }, right - (pic.right() + 10.0), false);
-                        ui.painter().galley(pos2(pic.right() + 10.0, r.center().y - g.size().y / 2.0), g, p.text);
+                        let right = if *has { r.right() - 62.0 } else { r.right() - KEY_R };
+                        let g = one_line(ui, name, regular(fin::MENU_TEXT), if *can { p.text } else { p.text_faint }, right - (r.left() + TEXT_X), false);
+                        ui.painter().galley(pos2(r.left() + TEXT_X, r.center().y - g.size().y / 2.0), g, p.text);
                         if *has {
-                            svgicon::paint(ui.painter(), Rect::from_min_size(pos2(r.right() - 58.0, r.center().y - 6.0), vec2(12.0, 12.0)), "check", p.accent_ink, svgicon::STROKE);
-                            ui.painter().text(pos2(r.right() - 8.0, r.center().y), Align2::RIGHT_CENTER, "Added", regular(11.0), p.accent_ink);
+                            svgicon::paint(ui.painter(), Rect::from_min_size(pos2(r.right() - 56.0, r.center().y - ICON / 2.0), vec2(ICON, ICON)), "check", p.accent_ink, svgicon::STROKE);
+                            ui.painter().text(pos2(r.right() - KEY_R, r.center().y), Align2::RIGHT_CENTER, "Added", regular(fin::MENU_KEY), p.accent_ink);
                         }
                         let resp = if *can { resp.on_hover_cursor(CursorIcon::PointingHand) } else { resp.on_hover_text("Local files can't be added to Spotify playlists") };
                         // A playlist marked Added still takes the click: the list on screen may be
@@ -493,6 +539,9 @@ impl CodaApp {
                 }
             }
             Item::WrongSong => self.open_yt_pick(track),
+            Item::Source => self.go_to_playing_source(ctx),
+            Item::Pin => self.set_stage_on_top(ctx, !self.prefs.stage_on_top),
+            Item::Back => self.close_stage(ctx),
             Item::AddTo | Item::Sep => {}
         }
     }
@@ -509,6 +558,68 @@ impl CodaApp {
             self.songs_action(item, &songs, from.as_ref(), &ctx);
         }
     }
+}
+
+/// How tall a menu with `items` is, all of it shown.
+fn menu_height(items: &[Item]) -> f32 {
+    PAD * 2.0 + HEAD_H + 4.0 + items.iter().map(|i| if *i == Item::Sep { SEP_H } else { ITEM_H }).sum::<f32>()
+}
+
+/// Where a menu `h` tall opened at `at` goes in `screen`: below and right of `at`, else above or to
+/// its left, always [`EDGE`] inside the window; as tall as the window allows (its rows then scroll).
+fn place(at: Pos2, h: f32, screen: Rect) -> Rect {
+    let room = (screen.height() - 2.0 * EDGE).max(ITEM_H * 3.0);
+    let h = h.min(room);
+    let x = if at.x + MENU_W > screen.right() - EDGE { at.x - MENU_W } else { at.x };
+    let y = if at.y + h > screen.bottom() - EDGE { at.y - h } else { at.y };
+    let x = x.min(screen.right() - EDGE - MENU_W).max(screen.left() + EDGE);
+    let y = y.min(screen.bottom() - EDGE - h).max(screen.top() + EDGE);
+    Rect::from_min_size(pos2(x, y), vec2(MENU_W, h))
+}
+
+/// The Now playing view's own rows, after a song's.
+const STAGE_ITEMS: [Item; 3] = [Item::Sep, Item::Pin, Item::Back];
+
+/// What decides a song menu's rows.
+#[derive(Clone, Copy, Default)]
+struct MenuShape {
+    /// Several songs (the picked ones of a list).
+    many: bool,
+    /// The song playing now: Go to playlist and Show lyrics.
+    current: bool,
+    /// Opened in one of the user's own playlists: Remove from this playlist.
+    removable: bool,
+    /// YouTube sound: Wrong song?
+    wrong_song: bool,
+    /// The Now playing view is open: its rows follow.
+    stage: bool,
+}
+
+/// A song menu's rows.
+fn menu_rows(s: MenuShape) -> Vec<Item> {
+    if s.many {
+        // Several songs: what can be done to all of them.
+        let mut items = vec![Item::AddTo, Item::Queue, Item::PlayNext, Item::Sep, Item::Like, Item::Block, Item::Link];
+        if s.removable {
+            items.extend([Item::Sep, Item::RemoveHere]);
+        }
+        return items;
+    }
+    let mut items = vec![Item::AddTo, Item::Queue, Item::PlayNext, Item::Sep, Item::Album, Item::Artist];
+    if s.current {
+        items.extend([Item::Source, Item::Lyrics]);
+    }
+    items.extend([Item::Sep, Item::Like, Item::Block, Item::Link]);
+    if s.wrong_song {
+        items.push(Item::WrongSong);
+    }
+    if s.removable {
+        items.extend([Item::Sep, Item::RemoveHere]);
+    }
+    if s.stage {
+        items.extend(STAGE_ITEMS);
+    }
+    items
 }
 
 /// The menu row whose key was pressed: Ctrl+S, Ctrl+Q, Ctrl+N or Ctrl+Del (taken, so nothing else
@@ -607,6 +718,42 @@ mod tests {
             }
         });
         out
+    }
+
+    #[test]
+    fn go_to_playlist_is_on_the_playing_songs_menu_only() {
+        let rows = |s: MenuShape| menu_rows(s);
+        assert!(rows(MenuShape { current: true, ..Default::default() }).contains(&Item::Source));
+        assert!(!rows(MenuShape::default()).contains(&Item::Source), "another song: where the music plays from isn't its");
+        assert!(!rows(MenuShape { many: true, current: true, ..Default::default() }).contains(&Item::Source));
+        // In the Now playing view: Pin on top and Back close the menu, after a line.
+        let stage = rows(MenuShape { current: true, stage: true, ..Default::default() });
+        assert_eq!(stage[stage.len() - 3..], [Item::Sep, Item::Pin, Item::Back]);
+        assert!(!rows(MenuShape { current: true, ..Default::default() }).contains(&Item::Pin));
+    }
+
+    #[test]
+    fn the_compact_menu_fits_a_small_now_playing_window() {
+        // The Now playing menu of a playing song in your own playlist: 13 rows, 4 lines, the song on top.
+        let items = menu_rows(MenuShape { current: true, removable: true, stage: true, ..Default::default() });
+        assert_eq!(menu_height(&items), 375.0);
+        // 768 x 480 at the interface size of 1.1 is 698 x 436 points: opened over the card's ···, it
+        // goes up from there, all of it shown, from the window's top edge when that is too little room.
+        let screen = Rect::from_min_size(Pos2::ZERO, vec2(698.0, 436.0));
+        let at = pos2(210.0, 300.0);
+        let r = place(at, 375.0, screen);
+        assert_eq!((r.height(), r.top(), r.left()), (375.0, EDGE, 210.0));
+        // A taller window: right above the button.
+        let tall = Rect::from_min_size(Pos2::ZERO, vec2(698.0, 700.0));
+        assert_eq!(place(pos2(210.0, 560.0), 375.0, tall).bottom(), 560.0);
+        // Made shorter: still inside, as tall as the window allows (its rows scroll).
+        let short = Rect::from_min_size(Pos2::ZERO, vec2(698.0, 300.0));
+        let r = place(at, 375.0, short);
+        assert!(short.shrink(EDGE - 0.01).contains_rect(r), "{r:?}");
+        assert_eq!(r.height(), 300.0 - 2.0 * EDGE);
+        // Narrowed past the button: moved in from the right edge.
+        let narrow = Rect::from_min_size(Pos2::ZERO, vec2(300.0, 436.0));
+        assert!(place(pos2(290.0, 300.0), 375.0, narrow).right() <= 300.0 - EDGE);
     }
 
     fn uris(songs: Vec<TrackInfo>) -> Vec<String> {

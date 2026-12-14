@@ -790,22 +790,47 @@ pub fn tab_chips(ui: &Ui, p: &Palette, id: Id, left: f32, cy: f32, room: f32, wi
     out
 }
 
-/// How wide [`tab_chips`] draws chips `widths` wide inside, given all the room they want.
-pub fn tab_chips_w(widths: &[f32]) -> f32 {
-    let n = widths.len() as f32;
-    widths.iter().sum::<f32>() + n * 2.0 * TAB_CHIP_PAD + (n - 1.0).max(0.0) * TAB_CHIP_GAP
-}
-
-/// How wide [`tab_chips`] draws them at the least.
-pub fn tab_chips_least_w(widths: &[f32]) -> f32 {
-    let n = widths.len() as f32;
-    widths.iter().sum::<f32>() + n * 2.0 * TAB_CHIP_PAD_LEAST + (n - 1.0).max(0.0) * 4.0
-}
-
 /// How wide `chip` draws `text` without an icon.
 pub fn chip_w(ui: &Ui, text: &str, small: bool) -> f32 {
     let (pad, size) = if small { (10.0, 11.0) } else { (12.0, 11.5) };
     pad + ui.painter().layout_no_wrap(text.to_owned(), super::theme::medium(size), Color32::PLACEHOLDER).size().x + pad
+}
+
+/// Where `chip` draws `text` without an icon, its left at `at.x`, centred on `at.y`.
+pub fn chip_rect(ui: &Ui, at: egui::Pos2, text: &str, small: bool) -> Rect {
+    let h = if small { 24.0 } else { 26.0 };
+    Rect::from_min_size(pos2(at.x, at.y - h / 2.0), vec2(chip_w(ui, text, small), h))
+}
+
+/// A row of chips that picks one of them (search's kinds, Home's, an artist's releases, All /
+/// Following), as the Songs / Blocked tabs: each chip at its `rect` with its words (`small`: 11 px,
+/// else 11.5), the light fill sliding to the one `chosen` when another is picked ([`motion::marker`]
+/// over [`motion::TAB`]; fading with fades only) as the words change colour over the same time.
+/// `origin` is the row's corner it lines up from, so the fill stays put when the page scrolls.
+/// Their responses, in order.
+pub fn chip_choice(ui: &Ui, p: &Palette, id: Id, origin: egui::Pos2, chips: &[(Rect, &str, bool)], chosen: Option<usize>) -> Vec<Response> {
+    let painter = ui.painter();
+    let round = |r: Rect| CornerRadius::same((r.height() / 2.0) as u8);
+    let resps: Vec<Response> = chips
+        .iter()
+        .enumerate()
+        .map(|(k, &(rect, _, _))| {
+            let resp = ui.interact(rect, id.with(("chip", k)), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
+            let on = chosen == Some(k);
+            let fill = motion::color(ui.ctx(), resp.id.with("fill"), chip_fill(p, false, resp.hovered() && !on), motion::HOVER);
+            painter.rect_filled(rect, round(rect), fill);
+            resp
+        })
+        .collect();
+    motion::marker(ui.ctx(), id.with("marker"), origin, chosen.and_then(|k| chips.get(k).map(|c| (k, c.0))), motion::TAB, |r, a| {
+        painter.rect_filled(r, round(r), p.chip_on_bg().gamma_multiply(a));
+    });
+    for (k, (&(rect, text, small), resp)) in chips.iter().zip(&resps).enumerate() {
+        let ink = motion::color(ui.ctx(), resp.id.with("ink"), chip_ink(p, chosen == Some(k)), motion::TAB);
+        let g = painter.layout_no_wrap(text.to_owned(), super::theme::medium(if small { 11.0 } else { 11.5 }), ink);
+        painter.galley(pos2(rect.center().x - g.size().x / 2.0, rect.center().y - g.size().y / 2.0), g, ink);
+    }
+    resps
 }
 
 /// The dim over everything behind a dialog.
@@ -844,36 +869,67 @@ fn menu_colors(ui: &Ui) -> (Color32, Color32, Color32, Color32, Color32, Color32
     (p.text, p.text_strong, p.text_weak, p.text_faint, p.widget_hover_bg, p.border)
 }
 
-/// A menu row (`.menu .mi`): 28 tall, round 5, a 13 px icon (muted, brighter on hover), the words
-/// (cut short with "…" if too long, the whole on hover), and on the right a key (10.5 muted) or, when
+/// Every menu's sizes, all the same (as the compact song menu): 212
+/// wide, 3 inside, rows of 23 (round 6) with a 12 px icon 10 in, 11.5 px words 32 in and a 10 px key
+/// (or a check) 9 from the right, lines 7 apart and 9 in from the sides; a song on top 38 tall. Only
+/// the number of rows differs from menu to menu.
+pub const MENU_W: f32 = 212.0;
+pub const MENU_PAD: f32 = 3.0;
+pub const MENU_ROW: f32 = 23.0;
+pub const MENU_SEP: f32 = 7.0;
+pub const MENU_HEAD: f32 = 38.0;
+pub const MENU_ICON: f32 = 12.0;
+pub const MENU_ICON_X: f32 = 10.0;
+pub const MENU_TEXT_X: f32 = 32.0;
+pub const MENU_KEY_R: f32 = 9.0;
+pub const MENU_LINE_IN: f32 = 9.0;
+pub const MENU_ROUND: u8 = 6;
+pub const MENU_TEXT: f32 = 11.5;
+pub const MENU_KEY: f32 = 10.0;
+
+/// Makes a pop-up menu (inside egui's menu frame, [`MENU_PAD`] inside) [`MENU_W`] wide, its rows
+/// packed one under the other as in the song menu.
+pub fn menu_width(ui: &mut Ui) {
+    ui.set_width(MENU_W - 2.0 * MENU_PAD);
+    menu_packed(ui);
+}
+
+/// A drop-down list's rows packed one under the other, as in every menu (its width is its box's).
+pub fn menu_packed(ui: &mut Ui) {
+    ui.spacing_mut().item_spacing.y = 0.0;
+}
+
+/// A menu row (`.menu .mi`, see [`MENU_ROW`]): a 12 px icon (muted, brighter on hover), the words
+/// (cut short with "…" if too long, the whole on hover), and on the right a key (10 muted) or, when
 /// `on`, an accent check. Greyed when not `enabled`.
 pub fn menu_item(ui: &mut Ui, icon: Option<&str>, label: &str, key: Option<&str>, on: bool, enabled: bool) -> Response {
     let w = ui.available_width();
     let sense = if enabled { Sense::click() } else { Sense::hover() };
-    let (rect, resp) = ui.allocate_exact_size(vec2(w, 28.0), sense);
+    let (rect, resp) = ui.allocate_exact_size(vec2(w, MENU_ROW), sense);
     let hot = motion::hover(ui.ctx(), resp.id, enabled && resp.hovered());
     let (text, bright, muted, dis, hover, _) = menu_colors(ui);
     let painter = ui.painter();
     if hot > 0.0 {
-        painter.rect_filled(rect, CornerRadius::same(5), hover.gamma_multiply(hot));
+        painter.rect_filled(rect, CornerRadius::same(MENU_ROUND), hover.gamma_multiply(hot));
     }
     let (text_c, icon_c) = if enabled { (motion::mix(text, bright, hot), motion::mix(muted, text, hot)) } else { (dis, dis) };
-    let mut x = rect.left() + 10.0;
+    let small = |x: f32| Rect::from_min_size(pos2(x, rect.center().y - MENU_ICON / 2.0), vec2(MENU_ICON, MENU_ICON));
+    let mut x = rect.left() + MENU_ICON_X;
     if let Some(icon) = icon {
-        svgicon::paint(painter, Rect::from_min_size(pos2(x, rect.center().y - 6.5), vec2(13.0, 13.0)), icon, icon_c, STROKE);
-        x += 13.0 + 10.0;
+        svgicon::paint(painter, small(x), icon, icon_c, STROKE);
+        x = rect.left() + MENU_TEXT_X;
     }
     // The right end: the check, or the key.
-    let mut right = rect.right() - 10.0;
+    let mut right = rect.right() - MENU_KEY_R;
     if on {
-        svgicon::paint(painter, Rect::from_min_size(pos2(right - 13.0, rect.center().y - 6.5), vec2(13.0, 13.0)), "check", palette(ui.ctx()).accent_ink, STROKE);
-        right -= 13.0 + 10.0;
+        svgicon::paint(painter, small(right - MENU_ICON), "check", palette(ui.ctx()).accent_ink, STROKE);
+        right -= MENU_ICON + 10.0;
     } else if let Some(key) = key {
-        let g = painter.layout_no_wrap(key.to_owned(), regular(10.5), muted);
+        let g = painter.layout_no_wrap(key.to_owned(), regular(MENU_KEY), muted);
         painter.galley(pos2(right - g.size().x, rect.center().y - g.size().y / 2.0), g.clone(), muted);
         right -= g.size().x + 18.0;
     }
-    let mut job = egui::text::LayoutJob::single_section(label.to_owned(), egui::TextFormat::simple(regular(12.0), text_c));
+    let mut job = egui::text::LayoutJob::single_section(label.to_owned(), egui::TextFormat::simple(regular(MENU_TEXT), text_c));
     job.wrap = egui::text::TextWrapping::truncate_at_width((right - x).max(10.0));
     let g = painter.layout_job(job);
     let cut = g.elided;
@@ -894,17 +950,17 @@ pub fn choice<T: PartialEq>(ui: &mut Ui, value: &mut T, this: T, label: &str) {
 /// A line between groups of menu rows (`.menu .ml`).
 pub fn menu_sep(ui: &mut Ui) {
     let w = ui.available_width();
-    let (rect, _) = ui.allocate_exact_size(vec2(w, 9.0), Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(vec2(w, MENU_SEP), Sense::hover());
     let line = menu_colors(ui).5;
-    ui.painter().hline((rect.left() + 6.0)..=(rect.right() - 6.0), rect.center().y, Stroke::new(1.0, line));
+    ui.painter().hline((rect.left() + MENU_LINE_IN)..=(rect.right() - MENU_LINE_IN), rect.center().y, Stroke::new(1.0, line));
 }
 
 /// A small muted heading inside a menu ("Stop playing after").
 pub fn menu_label(ui: &mut Ui, text: &str) {
     let w = ui.available_width();
-    let (rect, _) = ui.allocate_exact_size(vec2(w, 24.0), Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(vec2(w, MENU_ROW), Sense::hover());
     let muted = menu_colors(ui).2;
-    ui.painter().text(pos2(rect.left() + 10.0, rect.center().y), egui::Align2::LEFT_CENTER, text, regular(11.0), muted);
+    ui.painter().text(pos2(rect.left() + MENU_ICON_X, rect.center().y), egui::Align2::LEFT_CENTER, text, regular(MENU_KEY), muted);
 }
 
 /// A text box in a dialog (like `.srch`): `--input`, a 1 px line (the accent while typing in it),
@@ -947,4 +1003,70 @@ pub fn dialog_actions(ui: &mut Ui, p: &Palette, id: Id, ok: &str, ok_enabled: bo
     let cancel = text_button(ui, p, pos2(row.right() - cancel_w, row.top()), id.with("cancel"), "Cancel", None, false, true).clicked();
     let ok = text_button(ui, p, pos2(row.right() - cancel_w - 8.0 - ok_w, row.top()), id.with("ok"), ok, None, true, ok_enabled).clicked();
     (ok, cancel)
+}
+
+#[cfg(test)]
+mod tests {
+    use egui::{Color32, Id, Pos2, Rect, Shape, pos2, vec2};
+
+    use super::{MENU_PAD, MENU_ROW, MENU_SEP, MENU_W, chip_choice, menu_item, menu_label, menu_sep, menu_width};
+    use crate::config::ThemeMode;
+    use crate::ui::motion::TAB;
+    use crate::ui::theme::Palette;
+
+    #[test]
+    fn every_menu_row_is_the_compact_songs_menus_size() {
+        let ctx = egui::Context::default();
+        crate::ui::theme::install_fonts(&ctx);
+        let mut sizes = Vec::new();
+        let mut gap = 0.0;
+        let raw = egui::RawInput::default();
+        ctx.run_ui(raw, |ui| {
+            menu_width(ui);
+            gap = ui.spacing().item_spacing.y;
+            sizes.push(menu_item(ui, Some("pin"), "Pin on top", None, true, true).rect.size());
+            sizes.push(menu_item(ui, None, "A name far too long to fit in one menu row, cut short", Some("Ctrl+Q"), false, false).rect.size());
+            let top = ui.cursor().top();
+            menu_sep(ui);
+            sizes.push(egui::vec2(0.0, ui.cursor().top() - top));
+            let top = ui.cursor().top();
+            menu_label(ui, "Sort by");
+            sizes.push(egui::vec2(0.0, ui.cursor().top() - top));
+        })
+        .textures_delta
+        .clear();
+        let w = MENU_W - 2.0 * MENU_PAD;
+        assert_eq!(sizes[0], egui::vec2(w, MENU_ROW));
+        assert_eq!(sizes[1], egui::vec2(w, MENU_ROW), "a long name is cut, the row stays the same");
+        assert_eq!(gap, 0.0, "rows packed");
+        assert_eq!((sizes[2].y, sizes[3].y), (MENU_SEP, MENU_ROW));
+    }
+
+    #[test]
+    fn a_chip_row_slides_its_light_fill_as_songs_and_blocked_do() {
+        let ctx = egui::Context::default();
+        crate::ui::theme::install_fonts(&ctx);
+        let p = Palette::build(ThemeMode::Dark, Color32::RED, None);
+        let a = Rect::from_min_size(pos2(20.0, 20.0), vec2(50.0, 26.0));
+        let b = a.translate(vec2(60.0, 0.0));
+        // Where the picked chip's light fill is drawn, at `time` with `chosen` picked.
+        let fill_at = |time: f64, chosen: usize| {
+            let raw = egui::RawInput { time: Some(time), ..Default::default() };
+            let mut out = ctx.run_ui(raw, |ui| {
+                chip_choice(ui, &p, Id::new("row"), Pos2::ZERO, &[(a, "All", false), (b, "Songs", false)], Some(chosen));
+            });
+            out.textures_delta.clear();
+            let on = p.chip_on_bg();
+            out.shapes.iter().find_map(|c| match &c.shape {
+                Shape::Rect(r) if r.fill == on => Some(r.rect),
+                _ => None,
+            })
+        };
+        assert_eq!(fill_at(1.0, 0), Some(a));
+        // Picked: on its way at half time, there once the time is up.
+        assert_eq!(fill_at(1.1, 1), Some(a), "it sets off from where it was");
+        let half = fill_at(1.1 + f64::from(TAB) / 2.0, 1).expect("drawn");
+        assert!(half.left() > a.left() && half.left() < b.left(), "{half:?}");
+        assert_eq!(fill_at(1.1 + f64::from(TAB) + 0.05, 1), Some(b));
+    }
 }

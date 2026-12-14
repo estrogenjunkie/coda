@@ -5,8 +5,6 @@ written in Rust, with no embedded browser.
 
 [Download coda.exe](https://github.com/npr-tami/coda/releases/latest) · [What's new](CHANGELOG.md)
 
-0.1.5 is the last public release for now, and this repository is archived. Coda still checks for updates, so a later release would reach you.
-
 ## Features
 
 - Your playlists, Liked Songs, albums, artists and search, with likes and fast filtering.
@@ -15,7 +13,7 @@ written in Rust, with no embedded browser.
   you blocked.
 - Sorting, drag and drop for Up next and your own playlists, and finding duplicates.
 - Media keys, the Windows media overlay, a tray icon, a mini player and start with Windows.
-- Equalizer, crossfade and a sleep timer.
+- Equalizer and crossfade.
 - Listen along with friends through a link.
 - Optional Discord status and Last.fm scrobbling, each with your own free API account.
 - Dark and light themes, accent colours and custom colours.

@@ -3,8 +3,8 @@
 //!
 //! The scrobbler sees the playback state every time the controller publishes it
 //! (`flush_playback`, after every loop iteration including the 1 s tick), together with a play id
-//! that changes for every new play of a track. So crossfade hand-overs, repeat-one, skips, the
-//! sleep-timer pause, logout and shutdown all reach it in order.
+//! that changes for every new play of a track. So crossfade hand-overs, repeat-one, skips,
+//! logout and shutdown all reach it in order.
 
 use std::time::{Duration, Instant};
 
@@ -31,7 +31,7 @@ impl Controller {
         self.lastfm.observe(self.play_id, self.pb.track.as_ref(), self.pb.status, Instant::now());
     }
 
-    /// The current play ends on purpose (sleep timer, logout): scrobbled if it was heard long
+    /// The current play ends on purpose (logout): scrobbled if it was heard long
     /// enough, otherwise dropped. Resuming it later counts as a new play.
     pub(super) fn finalise_scrobble_play(&mut self) {
         self.lastfm.finalise_play(Instant::now());

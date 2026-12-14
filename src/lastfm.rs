@@ -5,8 +5,8 @@
 //! - [`observe`](Scrobbler::observe) with every playback state (the controller calls it from the
 //!   one place that publishes the playback state, so it sees every change, crossfade hand-overs
 //!   included, and at least once a second while playing),
-//! - [`finalise_play`](Scrobbler::finalise_play) when a play ends on purpose (sleep timer,
-//!   logout) and [`shutdown`](Scrobbler::shutdown) at exit,
+//! - [`finalise_play`](Scrobbler::finalise_play) when a play ends on purpose
+//!   (logout) and [`shutdown`](Scrobbler::shutdown) at exit,
 //! - the four Last.fm commands, [`on_tick`](Scrobbler::on_tick) every second and
 //!   [`network_up`](Scrobbler::network_up) after Spotify reconnects.
 //!
@@ -388,7 +388,7 @@ impl Scrobbler {
         self.apply(outputs, now);
     }
 
-    /// End the current play now (sleep timer, logout): scrobbled if it is eligible, else dropped.
+    /// End the current play now (logout): scrobbled if it is eligible, else dropped.
     /// Playing the same track again afterwards counts as a new play.
     pub fn finalise_play(&mut self, now: Instant) {
         if self.finished {

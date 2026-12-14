@@ -1,6 +1,6 @@
-//! The side panel (the Final design's `.rp`, 340 wide, 280 at medium widths): "Song N of M in this shuffle"
-//! and what is left, the turntable on its plinth (Ctrl+D hides it), and four tabs: Lyrics (synced, the line
-//! being sung big with an accent bar), Up next, the shuffle rules and Friends (`friends.rs`).
+//! The side panel (340 wide, 280 at medium widths): the playing song's title and artists (sliding when
+//! too long), More and Close; its big cover; then three tabs: Lyrics (synced, the line being sung big),
+//! Up next and Friends (`friends.rs`).
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -11,20 +11,25 @@ use super::fin::{self, Look};
 use super::frame::Layout;
 use super::motion;
 use super::svgicon;
-use super::theme::{bold, heavy, medium, regular};
+use super::theme::{bold, heavy, regular};
 use super::tracks::one_line;
-use super::util::{fmt_ms, fmt_thousands, fmt_total};
+use super::util::fmt_ms;
 use super::{CodaApp, Undo};
 use crate::model::{Command, LyricLine, PlayStatus, TrackInfo};
 
 /// Up next's rows.
-const ROW: f32 = 40.0;
-/// The head ("Song 706 of 890"): its first line's words start as far down the card as the page's
-/// hero words and the sidebar's first row (`HEAD_TOP`), and 12 below the second.
-const HEAD_TOP: f32 = 18.0;
-const HEAD_H: f32 = 72.0;
+const ROW: f32 = 46.0;
+/// The room at the panel's sides, the header's height (16 over the title, its two lines) and the tabs'
+/// row.
+const PAD: f32 = 16.0;
+const HEAD_H: f32 = 60.0;
+const TABS_ROW_H: f32 = 40.0;
+/// Where the shuffle rules card's being open is kept (egui's temp data).
+const RULES_OPEN: &str = "panel-rules-open";
 /// Where a row of Up next being dragged is kept (egui's temp data).
 const QUEUE_DRAG: &str = "queue-drag";
+/// A shuffle rule's row in the rules card: its name and switch.
+const RULE_ROW: f32 = 34.0;
 
 /// A row of Up next being dragged: its place.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -95,8 +100,88 @@ pub enum Tab {
     #[default]
     Lyrics,
     UpNext,
-    Rules,
     Friends,
+}
+
+/// How long a too-long title or artist rests at each end, and how fast it slides (points a second),
+/// and how long it fades back to its start.
+const MARQUEE_REST: f64 = 2.0;
+const MARQUEE_SPEED: f64 = 30.0;
+const MARQUEE_FADE: f64 = 0.3;
+
+/// Where a line `over` points too long has slid to, `t` seconds after it was first shown, and how
+/// visible it is: it rests at its start, slides left until its end shows, rests, fades out and comes
+/// back at its start. Returns (offset, opacity).
+pub fn marquee_at(t: f64, over: f32) -> (f32, f32) {
+    if over <= 0.0 {
+        return (0.0, 1.0);
+    }
+    let slide = f64::from(over) / MARQUEE_SPEED;
+    let cycle = MARQUEE_REST + slide + MARQUEE_REST;
+    let ph = t.max(0.0) % cycle;
+    let off = if ph < MARQUEE_REST { 0.0 } else { ((ph - MARQUEE_REST) * MARQUEE_SPEED).min(f64::from(over)) } as f32;
+    // Fades out over the end of the last rest and back in over the start of the first.
+    let alpha = if ph > cycle - MARQUEE_FADE { (cycle - ph) / MARQUEE_FADE } else if ph < MARQUEE_FADE && t >= cycle { ph / MARQUEE_FADE } else { 1.0 };
+    (off, alpha.clamp(0.0, 1.0) as f32)
+}
+
+/// The big cover's side in a panel `w` wide whose cover can start at `top` and must leave `keep`
+/// above `bottom` (after its own 18 under it): the panel's width less 32, smaller only when the panel
+/// is too short; never under 80.
+pub fn cover_side(w: f32, top: f32, bottom: f32, keep: f32) -> f32 {
+    let full = (w - 2.0 * PAD).max(0.0);
+    let room = bottom - keep - 18.0 - top;
+    full.min(room).max(80.0f32.min(full)).round()
+}
+
+/// A lyric line's strength (its colour's opacity) by its place `i` to the sung line `li`: the sung
+/// one full, the two after it 75 %, the ones just before it 50 %, the rest 30 %. Before the first
+/// line starts the first two are "next".
+pub fn lyric_alpha(i: usize, li: Option<usize>) -> f32 {
+    let d = match li {
+        Some(li) => i as i64 - li as i64,
+        None => i as i64 + 1,
+    };
+    match d {
+        0 => 1.0,
+        1 | 2 => 0.75,
+        -2 | -1 => 0.5,
+        _ => 0.3,
+    }
+}
+
+/// A horizontal fade over `rect`: `left` colour at its left edge to `right` at its right.
+fn hgradient(painter: &egui::Painter, rect: Rect, left: Color32, right: Color32) {
+    let mut mesh = egui::Mesh::default();
+    mesh.colored_vertex(rect.left_top(), left);
+    mesh.colored_vertex(rect.right_top(), right);
+    mesh.colored_vertex(rect.right_bottom(), right);
+    mesh.colored_vertex(rect.left_bottom(), left);
+    mesh.add_triangle(0, 1, 2);
+    mesh.add_triangle(0, 2, 3);
+    painter.add(egui::Shape::mesh(mesh));
+}
+
+/// How long until a sliding line next moves (0 while it slides or fades), `t` seconds after it was
+/// first shown, `over` points too long.
+pub fn marquee_wait(t: f64, over: f32) -> f64 {
+    if over <= 0.0 {
+        return f64::INFINITY;
+    }
+    let slide = f64::from(over) / MARQUEE_SPEED;
+    let cycle = MARQUEE_REST + slide + MARQUEE_REST;
+    let ph = t.max(0.0) % cycle;
+    if ph < MARQUEE_FADE && t >= cycle {
+        0.0
+    } else if ph < MARQUEE_REST {
+        MARQUEE_REST - ph
+    } else if ph < MARQUEE_REST + slide {
+        0.0
+    } else if ph < cycle - MARQUEE_FADE {
+        cycle - MARQUEE_FADE - ph
+    } else {
+        0.0
+    }
 }
 
 /// The class a lyric line gets from its distance to the line being sung (`li`, -1 before the first):
@@ -129,15 +214,6 @@ pub fn line_at(lines: &[LyricLine], pos_ms: u32) -> Option<usize> {
     lines.iter().rposition(|l| l.start_ms <= pos_ms)
 }
 
-/// The record's size on the side panel's turntable in a panel `w` wide and `h` tall: 176 at most, the
-/// plinth (1.2 times it) within the panel's width less 32, and small enough to leave the tabs about 330
-/// under it in a short panel; never under 110.
-pub fn record_size(w: f32, h: f32) -> f32 {
-    let by_width = (w - 32.0) / 1.3;
-    let by_height = (h - HEAD_H - 14.0 - 38.0 - 330.0) / 1.2;
-    by_width.min(by_height).clamp(110.0, 176.0).round()
-}
-
 impl CodaApp {
     /// The playing song's lyrics: asked for once, the first time they are needed.
     pub(super) fn current_lyrics(&mut self) -> Option<Lyrics> {
@@ -150,25 +226,33 @@ impl CodaApp {
         Some(Lyrics::Loading)
     }
 
-    pub(super) fn side_panel(&mut self, ui: &mut Ui, l: &Layout) {
+    pub(super) fn side_panel(&mut self, ui: &mut Ui, _l: &Layout) {
         let r = ui.max_rect();
-        let full = l.panel_w >= 320.0;
-        let head = Rect::from_min_size(r.min, vec2(r.width(), HEAD_H));
-        self.panel_head(ui, head, full);
-        let mut y = head.bottom();
-
-        if self.prefs.panel_record {
-            // The plinth: 32 narrower than the panel, 1.2 times the record. The record is 176 at most,
-            // narrower in a narrow panel, and smaller in a short one, so the tabs keep about 330 under it
-            // (at least 110).
-            let d = record_size(r.width(), r.height());
-            let plinth = Rect::from_min_size(pos2(r.left() + 16.0, y), vec2(r.width() - 32.0, (d * 1.2f32).round()));
-            self.panel_plinth(ui, plinth, d);
-            y = plinth.bottom() + 14.0;
+        let p = self.palette;
+        // The big cover's place: the panel's width less 32, smaller only when the tabs' page would
+        // keep under 220.
+        let cover_top = r.top() + HEAD_H + 14.0;
+        let side = cover_side(r.width(), cover_top, r.bottom(), TABS_ROW_H + 220.0);
+        let cover = Rect::from_min_size(pos2(r.center().x - side / 2.0, cover_top), vec2(side, side));
+        // The tint (Settings: Tint panel from cover), under the header and the cover: the cover's
+        // colour fading into the panel's.
+        let tint_h = (cover.bottom() + 18.0 - r.top()).min(r.height());
+        let tint = self.panel_tint_color().map(|c| motion::color(ui.ctx(), Id::new("panel-tint"), c, 0.6));
+        if let Some(top) = tint {
+            fin::vgradient(ui.painter(), Rect::from_min_size(r.min, vec2(r.width(), tint_h)), top, p.sidebar_bg);
         }
-
-        // The tabs: chips on a 38 tall strip.
-        let tabs = Rect::from_min_size(pos2(r.left(), y), vec2(r.width(), 38.0));
+        let bg_at = move |y: f32| tint.map_or(p.sidebar_bg, |top| motion::mix(top, p.sidebar_bg, ((y - r.top()) / tint_h).clamp(0.0, 1.0)));
+        self.panel_head(ui, r, &bg_at);
+        let below = if self.playback.track.is_some() {
+            let url = self.playback.track.as_ref().and_then(|t| t.cover_large.clone().or_else(|| t.cover_small.clone()));
+            if !self.images.paint(ui, url.as_deref(), cover, 8, p.placeholder) {
+                svgicon::paint(ui.painter(), Rect::from_center_size(cover.center(), vec2(48.0, 48.0)), "note", p.text_weak, svgicon::STROKE);
+            }
+            cover.bottom() + 18.0
+        } else {
+            r.top() + HEAD_H
+        };
+        let tabs = Rect::from_min_size(pos2(r.left(), below), vec2(r.width(), TABS_ROW_H));
         self.panel_tabs(ui, tabs);
         let body = Rect::from_min_max(pos2(r.left(), tabs.bottom()), r.max);
         let mut child = ui.new_child(egui::UiBuilder::new().id_salt("panel-body").max_rect(body));
@@ -176,57 +260,126 @@ impl CodaApp {
         match self.frame.panel_tab {
             Tab::Lyrics => self.panel_lyrics(&mut child, body),
             Tab::UpNext => self.panel_up_next(&mut child, body),
-            Tab::Rules => self.panel_rules(&mut child, body, full),
             Tab::Friends => self.panel_friends(&mut child, body),
+        }
+        self.panel_rules_popup(ui, r, tabs.top());
+    }
+
+    /// The header's tint while Settings has it on and the playing song's cover has a colour: that
+    /// colour a little into the panel's (less on the light theme).
+    fn panel_tint_color(&self) -> Option<Color32> {
+        if !self.prefs.panel_tint {
+            return None;
+        }
+        let cover = self.playback.track.as_ref().and_then(|t| t.cover_large.as_deref().or(t.cover_small.as_deref()))?;
+        let p = &self.palette;
+        match self.images.swatch(cover) {
+            super::images::Swatch::Color(c) => Some(motion::mix(p.sidebar_bg, c, if p.dark { 0.34 } else { 0.2 })),
+            _ => None,
         }
     }
 
-    /// "Song 706 of 890 in this shuffle" (19 bold, then 11.5 muted), "184 to go · about 7 h 18 min" (11)
-    /// under it, and the record and close buttons on the right.
-    fn panel_head(&mut self, ui: &mut Ui, head: Rect, full: bool) {
+    /// Where the song plays from, as far as it is known: the list and its name.
+    fn panel_source(&self) -> Option<(crate::model::Source, String, Option<String>)> {
+        let s = self.playback.source.clone().or_else(|| self.deck.as_ref().map(|d| d.source.clone()))?;
+        let name = self.source_title(&s);
+        if name.trim().is_empty() {
+            return None;
+        }
+        Some((s, name, None))
+    }
+
+    /// `text` on one line from `at`, `width` wide: as it is when it fits, else sliding slowly left
+    /// to show its end and back ([`marquee_at`]), softly cut at the right edge (over `bg`). With
+    /// fades only, cut with "…". Returns its height.
+    #[allow(clippy::too_many_arguments)]
+    fn marquee(&self, ui: &Ui, id: Id, text: &str, font: egui::FontId, color: Color32, at: egui::Pos2, width: f32, bg: Color32) -> f32 {
+        let g = ui.painter().layout_no_wrap(text.to_owned(), font.clone(), color);
+        let h = g.size().y;
+        let over = g.size().x - width;
+        if over <= 0.0 || !motion::moves() {
+            let g = if over <= 0.0 { g } else { one_line(ui, text, font, color, width, false) };
+            ui.painter().galley(at, g, color);
+            return h;
+        }
+        // Timed from when this text was first shown here.
+        let key = id.with(text);
+        let now = ui.input(|i| i.time);
+        let since = ui.data_mut(|d| *d.get_temp_mut_or_insert_with(key, || now));
+        let t = now - since;
+        let (off, alpha) = marquee_at(t, over);
+        let rect = Rect::from_min_size(at, vec2(width, h));
+        let clip = rect.intersect(ui.clip_rect());
+        ui.painter().with_clip_rect(clip).galley_with_override_text_color(pos2(at.x - off, at.y), g, color.gamma_multiply(alpha));
+        // The soft edge where the words are cut.
+        if off < over {
+            let edge = Rect::from_min_max(pos2(rect.right() - 18.0, rect.top()), rect.max);
+            hgradient(ui.painter(), edge, bg.gamma_multiply(0.0), bg);
+        }
+        let wait = marquee_wait(t, over);
+        if wait <= 0.0 {
+            ui.ctx().request_repaint();
+        } else {
+            ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(wait));
+        }
+        h
+    }
+
+    /// The header: the song's title (19, bold) and artists (13) on a line each, sliding when too long;
+    /// More and Close on the right. More opens: Go to playlist (the list it plays from, greyed while
+    /// it plays from none) and the shuffle rules. The song's own menu is its right-click.
+    fn panel_head(&mut self, ui: &mut Ui, r: Rect, bg_at: &dyn Fn(f32) -> Color32) {
         let p = self.palette;
-        // The buttons sit on the first line ("Song 706"), 23 tall.
-        let x_btn = Rect::from_min_size(pos2(head.right() - 8.0 - 30.0, head.top() + HEAD_TOP + 11.5 - 15.0), vec2(30.0, 30.0));
-        let tt_btn = x_btn.translate(vec2(-32.0, 0.0));
+        let left = r.left() + PAD;
+        let top = r.top() + 16.0;
+        let btn_y = top + 11.5 - 14.0;
+        let x_btn = Rect::from_min_size(pos2(r.right() - 8.0 - 28.0, btn_y), vec2(28.0, 28.0));
         let w = ui.ctx().content_rect().width();
         if fin::ib(ui, &p, x_btn, Id::new("panel-close"), "x", Look::Plain, "Close (Ctrl+P)").clicked() {
             self.toggle_side_panel(w);
         }
-        let rec = self.prefs.panel_record;
-        if fin::ib(ui, &p, tt_btn, Id::new("panel-rec"), "tt", Look::on_box(rec), "Record (Ctrl+D)").clicked() {
-            self.toggle_panel_record();
-        }
-        let left = head.left() + 16.0;
-        let max_w = tt_btn.left() - 8.0 - left;
-        let Some(d) = self.deck.clone().filter(|d| !d.order.is_empty()) else {
-            ui.painter().text(pos2(left, x_btn.center().y), Align2::LEFT_CENTER, "Nothing playing", regular(12.0), p.text_weak);
+        let Some(track) = self.playback.track.clone() else {
+            ui.painter().text(pos2(left, x_btn.center().y), Align2::LEFT_CENTER, "Nothing playing", regular(13.0), p.text_weak);
             return;
         };
-        let n = d.order.len();
-        let at = (d.now + 1).min(n);
-        let to_go = n.saturating_sub(at);
-        let pos = self.playback.current_position_ms() as u64;
-        let ms: u64 = d.order.iter().skip(d.now).map(|&i| u64::from(d.tracks[i as usize].duration_ms)).sum::<u64>().saturating_sub(pos);
-        let whose = if d.shuffled { "in this shuffle" } else { "in order" };
-        let tail = if full { format!("of {} {whose}", fmt_thousands(n)) } else { format!("of {}", fmt_thousands(n)) };
-        let big = ui.fonts_mut(|f| f.layout_no_wrap(format!("Song {}", fmt_thousands(at)), heavy(19.0), p.text_strong));
-        let small = one_line(ui, &tail, regular(11.5), p.text_weak, (max_w - big.size().x - 4.0).max(20.0), false);
-        let sub = one_line(ui, &format!("{} to go · about {}", fmt_thousands(to_go), fmt_total(ms)), regular(11.0), p.text_weak, max_w, false);
-        let top = head.top() + HEAD_TOP;
-        let bw = big.size().x;
-        let base = top + big.size().y;
-        ui.painter().galley(pos2(left, top), big, p.text_strong);
-        // " of …" sits on the big number's baseline.
-        ui.painter().galley(pos2(left + bw + 4.0, base - small.size().y - 1.0), small, p.text_weak);
-        ui.painter().galley(pos2(left, base + 2.0), sub, p.text_weak);
-    }
-
-    /// Ctrl+D and the record button: the turntable on the side panel shows or hides.
-    pub(super) fn toggle_panel_record(&mut self) {
-        self.prefs.panel_record = !self.prefs.panel_record;
-        self.prefs_changed();
-        let text = if self.prefs.panel_record { "Record shown" } else { "Record hidden · Ctrl+D shows it" };
-        self.note(text, None);
+        let more = x_btn.translate(vec2(-30.0, 0.0));
+        let more_resp = fin::ib(ui, &p, more, Id::new("panel-more"), "more", Look::Plain, "More");
+        // For a picture (`more`): the menu open.
+        if self.shot_flag("more") {
+            egui::Popup::open_id(ui.ctx(), egui::Popup::default_response_id(&more_resp));
+        }
+        let can_go = self.playing_source().is_some();
+        #[derive(Clone, Copy)]
+        enum Pick {
+            Source,
+            Rules,
+        }
+        let mut pick = None;
+        egui::Popup::menu(&more_resp).align(egui::RectAlign::BOTTOM_END).show(|ui| {
+            fin::menu_width(ui);
+            let go = fin::menu_item(ui, Some("lib"), "Go to playlist", None, false, can_go);
+            let go = if can_go { go } else { go.on_hover_text("Not playing from a list") };
+            if go.clicked() {
+                pick = Some(Pick::Source);
+                ui.close();
+            }
+            if fin::menu_item(ui, Some("shuffle"), "Shuffle rules", None, false, true).clicked() {
+                pick = Some(Pick::Rules);
+                ui.close();
+            }
+        });
+        match pick {
+            Some(Pick::Source) => {
+                let ctx = ui.ctx().clone();
+                self.go_to_playing_source(&ctx);
+            }
+            Some(Pick::Rules) => Self::set_panel_rules_open(ui.ctx(), true),
+            None => {}
+        }
+        let tw = more.left() - 8.0 - left;
+        let th = self.marquee(ui, Id::new("panel-title"), &track.name, heavy(19.0), p.text_strong, pos2(left, top), tw, bg_at(top + 10.0));
+        let ay = top + th + 2.0;
+        self.marquee(ui, Id::new("panel-artist"), &track.artist_line(), regular(13.0), p.text_weak, pos2(left, ay), tw, bg_at(ay + 8.0));
     }
 
     /// The plinth (`.plinth`): a dark gradient box, round 12, with the turntable in the middle, the start
@@ -276,86 +429,108 @@ impl CodaApp {
         }
     }
 
-    /// Lyrics, Up next (with how many), Rules and Friends; with Friends, its layout button on the
-    /// right.
+    /// Lyrics, Up next and Friends as plain words 20 apart from 16 in: the open one bold in the strong
+    /// colour with a 2 pt line under it, the others semibold and faint; a 1 pt line under the row. As
+    /// the Songs / Blocked tabs: when another is picked the line slides there ([`motion::marker`] over
+    /// [`motion::TAB`]) as the words change colour over the same time. With Friends, its layout button
+    /// at the row's right end.
     pub(super) fn panel_tabs(&mut self, ui: &mut Ui, tabs: Rect) {
         let p = self.palette;
         let painter = ui.painter().clone();
-        let count = self.up_next.as_ref().map_or(0, |l| l.len());
-        let all = [(Tab::Lyrics, "Lyrics"), (Tab::UpNext, "Up next"), (Tab::Rules, "Rules"), (Tab::Friends, "Friends")];
-        // The words, and Up next's count (dropped when the four don't fit the panel).
-        let names = all.map(|(_, name)| ui.fonts_mut(|f| f.layout_no_wrap(name.to_owned(), fin::tab_chip_font(), Color32::PLACEHOLDER)));
-        let small = (count > 0).then(|| ui.fonts_mut(|f| f.layout_no_wrap(fmt_thousands(count), medium(10.5), Color32::PLACEHOLDER)));
-        // Friends' layout button sits at the strip's right end (30 in from it).
-        let room = tabs.width() - 16.0 - if self.frame.panel_tab == Tab::Friends { 36.0 } else { 14.0 };
-        let mut widths = names.each_ref().map(|g| g.size().x);
-        let with_count = |w: &mut [f32; 4]| {
-            if let Some(s) = &small {
-                w[1] += 5.0 + s.size().x;
+        let base = tabs.bottom() - 1.0;
+        painter.hline(tabs.left()..=tabs.right(), base + 0.5, Stroke::new(1.0, p.border));
+        let all = [(Tab::Lyrics, "Lyrics"), (Tab::UpNext, "Up next"), (Tab::Friends, "Friends")];
+        let mut x = tabs.left() + PAD;
+        let line_top = base - 2.0;
+        let mut line = None;
+        for (k, (tab, name)) in all.into_iter().enumerate() {
+            let on = self.frame.panel_tab == tab;
+            let font = if on { heavy(13.0) } else { bold(13.0) };
+            let g = ui.fonts_mut(|f| f.layout_no_wrap(name.to_owned(), font, Color32::PLACEHOLDER));
+            let (gw, gh) = (g.size().x, g.size().y);
+            // The words sit 7 over the line under them, which sits on the row's line.
+            let ty = line_top - 7.0 - gh;
+            let hit = Rect::from_min_max(pos2(x - 4.0, ty - 6.0), pos2(x + gw + 4.0, base));
+            let resp = ui.interact(hit, Id::new(("panel-tab", k)), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
+            let ink = if on {
+                p.text_strong
+            } else if resp.hovered() {
+                p.text_weak
+            } else {
+                p.text_faint
+            };
+            let ink = motion::color(ui.ctx(), resp.id.with("ink"), ink, motion::TAB);
+            painter.galley_with_override_text_color(pos2(x, ty), g, ink);
+            if on {
+                line = Some((k, Rect::from_min_size(pos2(x, line_top), vec2(gw, 2.0))));
             }
-        };
-        let mut shown_count = small.is_some();
-        with_count(&mut widths);
-        if fin::tab_chips_least_w(&widths) > room || fin::tab_chips_w(&widths) > room + 20.0 {
-            widths = names.each_ref().map(|g| g.size().x);
-            shown_count = false;
-        }
-        let chosen = all.iter().position(|&(tab, _)| tab == self.frame.panel_tab);
-        let chips = fin::tab_chips(ui, &p, Id::new("panel-tabs"), tabs.left() + 16.0, tabs.center().y, room, &widths, chosen);
-        for (k, ((tab, _), chip)) in all.into_iter().zip(chips).enumerate() {
-            let g = names[k].clone();
-            let x = chip.rect.left() + chip.pad;
-            painter.galley_with_override_text_color(pos2(x, chip.rect.center().y - g.size().y / 2.0), g.clone(), chip.ink);
-            if k == 1
-                && shown_count
-                && let Some(s) = &small
-            {
-                let at = pos2(x + g.size().x + 5.0, chip.rect.center().y - s.size().y / 2.0 + 0.5);
-                painter.galley_with_override_text_color(at, s.clone(), chip.count_ink);
-            }
-            if chip.resp.clicked() {
+            if resp.clicked() {
                 self.frame.panel_tab = tab;
             }
+            x += gw + 20.0;
         }
-        // The Friends tab's layout, at the strip's right end while it shows.
+        motion::marker(ui.ctx(), Id::new("panel-tab-line"), tabs.left_top(), line, motion::TAB, |r, a| {
+            painter.rect_filled(r, CornerRadius::same(1), p.text_strong.gamma_multiply(a));
+        });
         if self.frame.panel_tab == Tab::Friends {
-            let b = Rect::from_min_size(pos2(tabs.right() - 6.0 - 24.0, tabs.center().y - 12.0), vec2(24.0, 24.0));
+            let b = Rect::from_min_size(pos2(tabs.right() - 8.0 - 26.0, base - 7.0 - 26.0 + 4.0), vec2(26.0, 26.0));
             self.friends_layout_button(ui, b);
         }
     }
 
-    /// The lyrics (`.lyr`): 14 px medium lines 12 apart, the line being sung 19 px bold with a 3 px accent
-    /// bar, the lines around it brighter and the far ones dim; the sung line stays 30 % down the view.
-    /// When it changes the list glides there and the new line grows as the last one shrinks back
-    /// ([`LYRIC_GLIDE`]); with fades only everything jumps. Taller and bigger while the record is
-    /// hidden. A click on a line plays from there.
+    /// The shuffle rules, from the header's More menu: a card over the panel under the header, closed
+    /// by a click outside it or Esc.
+    fn panel_rules_popup(&mut self, ui: &mut Ui, r: Rect, top: f32) {
+        let ctx = ui.ctx().clone();
+        let open_id = Id::new(RULES_OPEN);
+        if !ctx.data(|d| d.get_temp::<bool>(open_id)).unwrap_or(false) {
+            return;
+        }
+        let w = r.width() - 16.0;
+        let area = egui::Area::new(Id::new("panel-rules-pop")).order(egui::Order::Foreground).fixed_pos(pos2(r.left() + 8.0, (top - 200.0).max(r.top() + 56.0))).show(&ctx, |ui| {
+            egui::Frame::popup(ui.style()).inner_margin(0.0).show(ui, |ui| {
+                // As tall as the card and Reshuffle under it, 14 below that.
+                let at = ui.cursor().min;
+                let bottom = self.panel_rules(ui, Rect::from_min_size(at, vec2(w, 1.0)), true);
+                ui.allocate_exact_size(vec2(w, bottom - at.y + 14.0), Sense::hover());
+            });
+        });
+        let (pressed, at, esc) = ctx.input(|i| (i.pointer.any_pressed(), i.pointer.interact_pos(), i.key_pressed(egui::Key::Escape)));
+        if esc || (pressed && at.is_some_and(|a| !area.response.rect.contains(a))) {
+            ctx.data_mut(|d| d.insert_temp(open_id, false));
+        }
+    }
+
+    /// Opens or closes the shuffle rules card (for pictures: the `rules` flag).
+    pub(super) fn set_panel_rules_open(ctx: &egui::Context, open: bool) {
+        ctx.data_mut(|d| d.insert_temp(Id::new(RULES_OPEN), open));
+    }
+
+    /// The lyrics: 15 pt bold lines 12 apart in the strong colour, fainter the further from the sung
+    /// line ([`lyric_alpha`]); the sung line 20 pt in full; it stays 30 % down the view. When it
+    /// changes the list glides there and the new line grows as the last one shrinks back
+    /// ([`LYRIC_GLIDE`]); with fades only everything jumps. A click on a line plays from there.
     pub(super) fn panel_lyrics(&mut self, ui: &mut Ui, body: Rect) {
         let p = self.palette;
-        let tall = !self.prefs.panel_record;
-        let (pad_top, gap, size, now_size) = if tall { (24.0, 14.0, 15.0, 21.0) } else { (18.0, 12.0, 14.0, 19.0) };
+        let (pad_top, gap, size, now_size) = (16.0, 12.0, 15.0, 20.0);
         let lyrics = self.current_lyrics();
         // What has just come for this song fades in.
         let fade_id = Id::new(("lyrics", self.playback.track.as_ref().map(|t| t.uri.clone())));
-        let left = body.left() + 20.0;
-        let width = body.width() - 20.0 - 22.0;
+        let left = body.left() + PAD;
+        let width = body.width() - PAD - 18.0;
         let lines = match lyrics {
             Some(Lyrics::Lines { lines, synced }) => (lines, synced),
             Some(Lyrics::Loading) => {
                 // Nothing at first, then placeholder lines.
-                let rows = Rect::from_min_size(pos2(left, body.top() + pad_top - 8.0), vec2(width, (size * 2.2) * 6.0));
+                let rows = Rect::from_min_size(pos2(left, body.top() + pad_top - 4.0), vec2(width, (size * 2.2) * 6.0));
                 motion::loading(ui, Id::new("lyrics-loading"), rows, size * 2.2, false, &self.palette);
                 return;
             }
             Some(Lyrics::None) | None => {
-                // One line saying so, and what plays next under it rather than an empty panel.
                 let text = if self.playback.track.is_some() { "No lyrics for this song" } else { "Nothing playing" };
                 let was = motion::content_in(ui, fade_id);
-                ui.painter().text(pos2(left, body.top() + 18.0), Align2::LEFT_CENTER, text, medium(12.5), p.text_weak);
+                ui.painter().text(pos2(left, body.top() + pad_top), Align2::LEFT_TOP, text, regular(13.0), p.text_weak);
                 ui.set_opacity(was);
-                let rest = Rect::from_min_max(pos2(body.left(), body.top() + 30.0), body.max);
-                let mut child = ui.new_child(egui::UiBuilder::new().id_salt("lyrics-none-next").max_rect(rest));
-                child.set_clip_rect(rest.intersect(ui.clip_rect()));
-                self.panel_up_next(&mut child, rest);
                 return;
             }
         };
@@ -364,9 +539,15 @@ impl CodaApp {
         let pos = self.seek_preview.map_or(self.playback.current_position_ms(), |v| v as u32);
         let li = if synced { line_at(&lines, pos) } else { None };
         let ctx = ui.ctx().clone();
+        let layout = |ui: &Ui, text: String, px: f32, lh: f32, wrap: f32| {
+            let format = egui::text::TextFormat { font_id: heavy(px), color: p.text_strong, line_height: Some((px * lh).round()), ..Default::default() };
+            let mut job = egui::text::LayoutJob::single_section(text, format);
+            job.wrap.max_width = wrap;
+            ui.fonts_mut(|f| f.layout_job(job))
+        };
 
         // Lay every line out to find where the sung one is. Each line is `w` of the way to being the
-        // sung one: its size, weight, indent and colour follow, so the line becoming sung grows as the
+        // sung one: its size, line height and strength follow, so the line becoming sung grows as the
         // last one shrinks back.
         let mut galleys = Vec::with_capacity(lines.len());
         let mut y = 0.0;
@@ -376,25 +557,18 @@ impl CodaApp {
             let w = if synced { motion::toward(&ctx, Id::new(("lyric-now", i)), look == LineLook::Now, LYRIC_GLIDE) } else { 0.0 };
             // In quarter-pixel steps: every size is a font of its own to egui, kept for the run.
             let px = ((size + (now_size - size) * w) * 4.0).round() / 4.0;
-            let font = if w > 0.5 { heavy(px) } else { medium(px) };
-            let indent = 15.0 * w;
-            // Every line breaks where it breaks when sung (laid out at that size, with that indent), so
-            // it doesn't re-wrap as it grows: those breaks go into the text at the smaller sizes.
-            let sung = ui.fonts_mut(|f| f.layout_job(egui::text::LayoutJob::simple(line.words.clone(), heavy(now_size), p.text, width - 15.0)));
-            let g = if w >= 1.0 {
-                sung
-            } else {
-                let job = egui::text::LayoutJob::simple(rows_text(&sung), font, p.text, width - indent);
-                ui.fonts_mut(|f| f.layout_job(job))
-            };
-            let margin = 2.0 * w;
-            y += margin;
+            let lh = 1.3 + (1.25 - 1.3) * w;
+            // Every line breaks where it breaks when sung (laid out at that size), so it doesn't
+            // re-wrap as it grows: those breaks go into the text at the smaller sizes.
+            let sung = layout(ui, line.words.clone(), now_size, 1.25, width);
+            let g = if w >= 1.0 { sung } else { layout(ui, rows_text(&sung), px, lh, width) };
             if look == LineLook::Now {
                 now_top = Some(y);
             }
             let h = g.size().y;
-            galleys.push((y, indent, look, w, g, i));
-            y += h + margin + gap;
+            let alpha = if synced { lyric_alpha(i, li) } else { 1.0 };
+            galleys.push((y, alpha, w, g, i));
+            y += h + gap;
         }
         let content_h = y - gap + 140.0;
         let view_h = body.height() - pad_top;
@@ -427,25 +601,15 @@ impl CodaApp {
         ui.data_mut(|d| d.insert_temp(id, s));
 
         let top = body.top() + pad_top - offset;
-        for (gy, indent, look, w, g, i) in galleys {
-            let at = pos2(left + indent, top + gy);
-            let rect = Rect::from_min_size(pos2(left, at.y), vec2(width, g.size().y));
+        for (gy, alpha, w, g, i) in galleys {
+            let at = pos2(left, top + gy);
+            let rect = Rect::from_min_size(at, vec2(width, g.size().y));
             if rect.bottom() < body.top() || rect.top() > body.bottom() {
                 continue;
             }
             let resp = ui.interact(rect, Id::new(("lyric", i)), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
-            let rest = match (look, resp.hovered()) {
-                (LineLook::Far, true) => p.text_weak,
-                (LineLook::Plain | LineLook::Next, true) => p.text,
-                (LineLook::Now, _) | (LineLook::Next, false) => p.text,
-                (LineLook::Far, false) => p.text_faint,
-                (LineLook::Plain, false) => p.text_weak,
-            };
-            let color = motion::mix(rest, p.text_strong, w);
-            if w > 0.01 {
-                // The accent bar comes and goes with the sung line.
-                ui.painter().rect_filled(Rect::from_min_size(pos2(left, rect.top()), vec2(3.0, rect.height())), CornerRadius::ZERO, p.accent_ink.gamma_multiply(w));
-            }
+            let rest = if resp.hovered() { (alpha + 0.2).min(1.0) } else { alpha };
+            let color = p.text_strong.gamma_multiply(rest + (1.0 - rest) * w);
             ui.painter().galley_with_override_text_color(at, g, color);
             if synced && !self.listening() && resp.on_hover_text(format!("Play from {}", fmt_ms(lines[i].start_ms))).clicked() {
                 let ms = lines[i].start_ms;
@@ -455,93 +619,77 @@ impl CodaApp {
             }
         }
         ui.set_opacity(was);
-        // The fade at the bottom (60 px to the panel's grey), and a short one under the tabs, so a line
-        // scrolled up goes soft instead of being cut.
-        let fade = Rect::from_min_max(pos2(body.left(), body.bottom() - 60.0), body.max);
+        // The lines fade out over the bottom 15 %.
+        let fade = Rect::from_min_max(pos2(body.left(), body.bottom() - body.height() * 0.15), body.max);
         fin::vgradient(ui.painter(), fade, Color32::TRANSPARENT, p.sidebar_bg);
-        let top_fade = Rect::from_min_size(body.min, vec2(body.width(), pad_top.min(18.0)));
-        fin::vgradient(ui.painter(), top_fade, p.sidebar_bg, Color32::TRANSPARENT);
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
     }
 
-    /// Up next (`.rpb`): Now, Queued, and From shuffle (the rest of the play order), each a heading
-    /// over 40-tall rows.
+    /// Up next: the songs to come, 46 tall (cover 38, title and artists). The ones the user queued
+    /// come first, under "Queued" and over "Next from NAME" (only while there are some). A click
+    /// plays a song, a right-click opens its menu; a row is dragged to a new place. The list fades
+    /// out over its bottom 15 %.
     pub(super) fn panel_up_next(&mut self, ui: &mut Ui, body: Rect) {
         let p = self.palette;
-        let id = Id::new("upnext-scroll");
-        egui::ScrollArea::vertical().id_salt(id).auto_shrink(false).show(ui, |ui| {
-            let left = body.left() + 12.0;
-            let width = body.width() - 24.0;
-            let mut y = ui.cursor().top() + 4.0;
-            let heading = |ui: &mut Ui, y: &mut f32, text: &str, count: Option<usize>, action: Option<&str>| -> bool {
-                *y += 12.0;
-                let g = fin::spaced(ui, text, bold(12.0), p.text, 0.0);
-                let gh = g.size().y;
-                let gw = g.size().x;
-                ui.painter().galley(pos2(left + 4.0, *y), g, p.text);
-                if let Some(c) = count {
-                    ui.painter().text(pos2(left + 4.0 + gw + 8.0, *y + gh / 2.0), Align2::LEFT_CENTER, c.to_string(), medium(10.5), p.text_weak);
-                }
-                let mut clicked = false;
-                if let Some(a) = action {
-                    let g2 = ui.fonts_mut(|f| f.layout_no_wrap(a.to_owned(), medium(11.0), p.text_weak));
-                    let r = Rect::from_min_size(pos2(left + width - 4.0 - g2.size().x, *y), g2.size());
-                    let resp = ui.interact(r, Id::new(("upnext-act", a)), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
-                    ui.painter().galley_with_override_text_color(r.min, g2, if resp.hovered() { p.text } else { p.text_weak });
-                    clicked = resp.clicked();
-                }
-                *y += gh + 6.0;
-                clicked
+        let list = self.up_next.clone().unwrap_or_default();
+        let queued = self.queued.min(list.len());
+        let left = body.left() + PAD;
+        let width = body.width() - 2.0 * PAD;
+        if list.is_empty() {
+            let text = if self.playback.track.is_some() { "Nothing up next" } else { "Nothing playing" };
+            ui.painter().text(pos2(left, body.top() + 10.0), Align2::LEFT_TOP, text, regular(13.0), p.text_weak);
+            return;
+        }
+        let source = self.panel_source().map(|(_, name, _)| name);
+        egui::ScrollArea::vertical().id_salt("upnext-scroll").auto_shrink(false).show(ui, |ui| {
+            let mut y = ui.cursor().top() + 10.0;
+            let label = |ui: &Ui, y: &mut f32, text: &str| {
+                let g = one_line(ui, text, regular(11.5), p.text_faint, width, false);
+                let h = g.size().y;
+                ui.painter().galley(pos2(left, *y), g, p.text_faint);
+                *y += h + 6.0;
             };
-            if let Some(t) = self.playback.track.clone() {
-                heading(ui, &mut y, "Now", None, None);
-                self.queue_row_fin(ui, Rect::from_min_size(pos2(left, y), vec2(width, ROW)), &t, None);
-                y += ROW;
-            }
-            // Up next starts with the songs the user queued.
-            let list = self.up_next.clone().unwrap_or_default();
-            let queued = self.queued.min(list.len());
-            if heading(ui, &mut y, "Queued", Some(queued), (queued > 0).then_some("Clear")) {
-                self.send(Command::Unqueue(None));
-            }
-            if queued == 0 {
-                ui.painter().text(pos2(left + 6.0, y + 2.0), Align2::LEFT_TOP, "Right-click a song and choose Add to queue", regular(11.0), p.text_weak);
-                y += 20.0;
+            if queued > 0 {
+                label(ui, &mut y, "Queued");
             }
             let queued_top = y;
             y += queued as f32 * ROW;
-            let shuffle = self.current_shuffle();
-            let rest_n = list.len() - queued;
-            if heading(ui, &mut y, if shuffle { "From shuffle" } else { "Next in the list" }, Some(rest_n), shuffle.then_some("Reshuffle")) {
-                self.reshuffle();
+            if queued > 0 {
+                y += 8.0;
+                let next = source.as_deref().map_or_else(|| "Next".to_owned(), |s| format!("Next from {s}"));
+                label(ui, &mut y, &next);
             }
             let rest_top = y;
-            y += rest_n as f32 * ROW;
+            y += (list.len() - queued) as f32 * ROW;
             // Each part's rows: only the ones in view are drawn (and the one being dragged).
             let clip = ui.clip_rect();
             let drag = ui.ctx().data(|d| d.get_temp::<QueueDrag>(Id::new(QUEUE_DRAG)));
             let mut menu: Option<(usize, egui::Pos2)> = None;
             let mut started: Option<usize> = None;
+            let mut play: Option<usize> = None;
             for (part, top, range) in [(0, queued_top, 0..queued), (1, rest_top, queued..list.len())] {
                 let shown = visible_rows(top, range.len(), clip.y_range());
                 let dragged = drag.filter(|d| range.contains(&d.from)).map(|d| d.from - range.start);
                 for r in shown.chain(dragged) {
                     let k = range.start + r;
-                    let row = Rect::from_min_size(pos2(left, top + r as f32 * ROW), vec2(width, ROW));
-                    let resp = self.queue_row_fin(ui, row, &list[k], Some(k));
+                    let row = Rect::from_min_size(pos2(left - 6.0, top + r as f32 * ROW), vec2(width + 12.0, ROW));
+                    let resp = self.queue_row(ui, row, &list[k], k);
                     if resp.drag_started_by(egui::PointerButton::Primary) {
                         started = Some(k);
                         if !list[k].is_local {
                             resp.dnd_set_drag_payload(super::dnd::SongsDrag::one(&list[k]));
                         }
                     }
-                    if resp.secondary_clicked() {
+                    if resp.clicked() {
+                        play = Some(k);
+                    }
+                    if resp.secondary_clicked() && part == 1 {
                         menu = Some((k, resp.interact_pointer_pos().unwrap_or(row.center())));
                     }
                     if part == 0 {
                         let mut remove = false;
                         resp.context_menu(|ui| {
-                            ui.set_width(200.0);
+                            fin::menu_width(ui);
                             if fin::menu_item(ui, Some("x"), "Remove from queue", None, false, true).clicked() {
                                 remove = true;
                                 ui.close();
@@ -553,13 +701,47 @@ impl CodaApp {
                     }
                 }
             }
-            if let Some((k, at)) = menu.filter(|&(k, _)| k >= queued) {
+            if let Some((k, at)) = menu {
                 self.open_song_menu(&list[k], at, None);
+            }
+            if let Some(k) = play.filter(|_| !self.listening()) {
+                // The first one is simply the next song; a later one plays from its place in the list.
+                if k == 0 {
+                    self.send(Command::Next);
+                } else {
+                    self.play_track_from_up_next(&list[k].uri);
+                }
             }
             self.queue_drag(ui, started, &list, queued, (queued_top, rest_top), left..=(left + width), body);
             ui.allocate_space(vec2(width, (y - ui.cursor().top() + 16.0).max(0.0)));
-            let _ = p;
         });
+        // The list fades out over its bottom 15 %.
+        let fade = Rect::from_min_max(pos2(body.left(), body.bottom() - body.height() * 0.15), body.max);
+        fin::vgradient(ui.painter(), fade, Color32::TRANSPARENT, p.sidebar_bg);
+    }
+
+    /// A 46-tall row of Up next (place `k`): its cover (38, round 5), 11 to its title (13 semibold)
+    /// and artists (11.5), each on one line. Dragged anywhere on it.
+    fn queue_row(&mut self, ui: &mut Ui, rect: Rect, t: &TrackInfo, k: usize) -> egui::Response {
+        let p = self.palette;
+        let resp = ui.interact(rect, Id::new(("qrow", &t.uri, k)), Sense::click_and_drag());
+        if resp.hovered() || resp.dragged() {
+            ui.painter().rect_filled(rect, CornerRadius::same(6), p.hover_bg);
+        }
+        let cover = Rect::from_min_size(pos2(rect.left() + 6.0, rect.center().y - 19.0), vec2(38.0, 38.0));
+        if !self.images.paint(ui, t.cover_small.as_deref(), cover, 5, p.placeholder) {
+            svgicon::paint(ui.painter(), cover.shrink(10.0), "note", p.text_weak, svgicon::STROKE);
+        }
+        let x = cover.right() + 11.0;
+        let tw = (rect.right() - 6.0 - x).max(20.0);
+        let title = one_line(ui, &t.name, bold(13.0), p.text_strong, tw, false);
+        let artist = one_line(ui, &t.artist_line(), regular(11.5), p.text_weak, tw, false);
+        let th = title.size().y;
+        let h = th + 2.0 + artist.size().y;
+        let ty = rect.center().y - h / 2.0;
+        ui.painter().galley(pos2(x, ty), title, p.text_strong);
+        ui.painter().galley(pos2(x, ty + th + 2.0), artist, p.text_weak);
+        if resp.dragged() { resp } else { resp.on_hover_cursor(CursorIcon::PointingHand) }
     }
 
     /// A row of Up next being dragged (`started` this pass): where it would go shows as a line, and
@@ -612,51 +794,6 @@ impl CodaApp {
         }
     }
 
-    /// A 40-tall song row (`.qr`): the drag grip (Up next's place `k`; none for the playing song),
-    /// a 28 cover, the title and artists, and the time. Dragged by its grip or anywhere on it.
-    fn queue_row_fin(&mut self, ui: &mut Ui, rect: Rect, t: &TrackInfo, k: Option<usize>) -> egui::Response {
-        let p = self.palette;
-        let (now, grip) = (k.is_none(), k.is_some());
-        let sense = if now { Sense::click() } else { Sense::click_and_drag() };
-        let resp = ui.interact(rect, Id::new(("qrow", &t.uri, k)), sense);
-        if resp.dragged() {
-            ui.painter().rect_filled(rect, CornerRadius::same(6), p.hover_bg.gamma_multiply(0.6));
-        }
-        if now || resp.hovered() {
-            ui.painter().rect_filled(rect, CornerRadius::same(6), p.hover_bg);
-        }
-        let mut x = rect.left() + 6.0;
-        if grip {
-            svgicon::paint(ui.painter(), Rect::from_min_size(pos2(x, rect.center().y - 6.5), vec2(13.0, 13.0)), "drag", p.text_faint, svgicon::STROKE);
-            x += 13.0 + 10.0;
-        }
-        let cover = Rect::from_min_size(pos2(x, rect.center().y - 14.0), vec2(28.0, 28.0));
-        if !self.images.paint(ui, t.cover_small.as_deref(), cover, 3, p.placeholder) {
-            svgicon::paint(ui.painter(), cover.shrink(7.0), "note", p.text_weak, svgicon::STROKE);
-        }
-        x = cover.right() + 10.0;
-        let right = rect.right() - 8.0;
-        let time_w = 34.0;
-        let eq_w = if now { 13.0 + 10.0 } else { 0.0 };
-        let tw = (right - time_w - 10.0 - eq_w - x).max(20.0);
-        let title = one_line(ui, &t.name, if now { bold(12.0) } else { medium(12.0) }, if now { p.text_strong } else { p.text }, tw, false);
-        let artist = one_line(ui, &t.artist_line(), regular(11.0), p.text_weak, tw, false);
-        let h = title.size().y + 1.0 + artist.size().y;
-        let ty = rect.center().y - h / 2.0;
-        let th = title.size().y;
-        ui.painter().galley(pos2(x, ty), title, p.text);
-        ui.painter().galley(pos2(x, ty + th + 1.0), artist, p.text_weak);
-        if now {
-            svgicon::paint(ui.painter(), Rect::from_min_size(pos2(right - time_w - 10.0 - 13.0, rect.center().y - 6.5), vec2(13.0, 13.0)), "eq", p.accent_ink, svgicon::STROKE);
-        }
-        ui.painter().text(pos2(right, rect.center().y), Align2::RIGHT_CENTER, fmt_ms(t.duration_ms), regular(11.0), p.text_weak);
-        let resp = if resp.dragged() { resp } else { resp.on_hover_cursor(if grip { CursorIcon::Grab } else { CursorIcon::PointingHand }) };
-        if resp.double_clicked() && !now {
-            self.play_track_from_up_next(&t.uri);
-        }
-        resp
-    }
-
     fn play_track_from_up_next(&mut self, uri: &str) {
         let Some(d) = self.deck.clone() else { return };
         if let Some(ti) = d.tracks.iter().position(|t| t.uri == uri) {
@@ -665,35 +802,30 @@ impl CodaApp {
     }
 
     /// The rules card (`.rules`): True shuffle, then the three rules that shape the order (indented, dim
-    /// while True shuffle is on), then Skip blocked; RESHUFFLE under it.
-    pub(super) fn panel_rules(&mut self, ui: &mut Ui, body: Rect, full: bool) {
+    /// while True shuffle is on), then Skip blocked, each a name and its switch on a 34-tall row;
+    /// RESHUFFLE under it. Returns its bottom.
+    pub(super) fn panel_rules(&mut self, ui: &mut Ui, body: Rect, full: bool) -> f32 {
         let p = self.palette;
         let left = body.left() + 16.0;
         let width = body.width() - 32.0;
         let mut rules = self.rules.clone();
         let truly = rules.truly_random;
-        let rows: [(&str, &str, bool, bool, u8); 5] = [
-            ("True shuffle", if truly { "Every order equally likely" } else { "The rules below shape the order" }, truly, true, 0),
-            ("No repeats", "Play every song once first", rules.no_repeat_until_exhausted, !truly, 1),
-            ("Mix artists", "Not one artist twice in a row", rules.no_artist_repeat, !truly, 2),
-            ("Rare first", "Favour songs you rarely play", rules.favour_rarely_played, !truly, 3),
-            ("Skip blocked", "Never play blocked songs", rules.skip_blocked, true, 4),
+        let rows: [(&str, bool, bool, u8); 5] = [
+            ("True shuffle", truly, true, 0),
+            ("No repeats", rules.no_repeat_until_exhausted, !truly, 1),
+            ("Mix artists", rules.no_artist_repeat, !truly, 2),
+            ("Rare first", rules.favour_rarely_played, !truly, 3),
+            ("Skip blocked", rules.skip_blocked, true, 4),
         ];
         let font = if full { 12.0 } else { 11.5 };
-        // Measure the rows first: 34 tall at least, 7 above and below the text.
         let card_top = body.top() + 4.0 + 10.0;
-        let mut heights = Vec::new();
-        for (title, note, ..) in rows {
-            let h = if note.is_empty() { 34.0f32 } else { (7.0 + font * 1.3 + 2.0 + 10.5 * 1.3 + 7.0f32).max(34.0) };
-            heights.push(h.round());
-            let _ = title;
-        }
-        let card_h: f32 = heights.iter().sum::<f32>() + 2.0;
+        let card_h = rows.len() as f32 * RULE_ROW + 2.0;
         let card = Rect::from_min_size(pos2(left, card_top), vec2(width, card_h));
         ui.painter().rect_filled(card, CornerRadius::same(super::kit::CARD_RADIUS), super::kit::card_bg(&p));
         let mut y = card.top() + 1.0;
         let mut changed: Option<(String, bool)> = None;
-        for (k, ((title, note, on, enabled, which), h)) in rows.into_iter().zip(heights).enumerate() {
+        for (k, (title, on, enabled, which)) in rows.into_iter().enumerate() {
+            let h = RULE_ROW;
             let row = Rect::from_min_size(pos2(card.left(), y), vec2(card.width(), h));
             if k > 0 {
                 ui.painter().hline((row.left() + 12.0)..=(row.right() - 12.0), row.top(), Stroke::new(1.0, p.border.gamma_multiply(0.7)));
@@ -704,17 +836,8 @@ impl CodaApp {
             let text_w = sw.left() - (if full { 10.0 } else { 6.0 }) - (row.left() + indent);
             let color = if enabled { p.text } else { p.text_faint };
             let tg = one_line(ui, title, regular(font), color, text_w, false);
-            if note.is_empty() {
-                let th = tg.size().y;
-                ui.painter().galley(pos2(row.left() + indent, row.center().y - th / 2.0), tg, color);
-            } else {
-                let ng = one_line(ui, note, regular(10.5), if enabled { p.text_weak } else { p.text_faint }, text_w, false);
-                let total = tg.size().y + 2.0 + ng.size().y;
-                let ty = row.center().y - total / 2.0;
-                let th = tg.size().y;
-                ui.painter().galley(pos2(row.left() + indent, ty), tg, color);
-                ui.painter().galley(pos2(row.left() + indent, ty + th + 2.0), ng, if enabled { p.text_weak } else { p.text_faint });
-            }
+            let th = tg.size().y;
+            ui.painter().galley(pos2(row.left() + indent, row.center().y - th / 2.0), tg, color);
             if fin::switch(ui, &p, sw, Id::new(("rule", which)), on, enabled, title) {
                 match which {
                     0 => rules.truly_random = !on,
@@ -736,9 +859,11 @@ impl CodaApp {
         let can = self.playback.track.is_some() && self.current_shuffle();
         let at = pos2(left, card.bottom() + 12.0);
         let resp = fin::text_button(ui, &p, at, Id::new("panel-reshuffle"), "Reshuffle", Some("refresh"), false, can);
+        let bottom = resp.rect.bottom();
         if resp.on_hover_text("Shuffle the songs still to come again (R)").clicked() && can {
             self.reshuffle();
         }
+        bottom
     }
 }
 
@@ -768,7 +893,7 @@ mod tests {
     fn only_the_up_next_rows_in_view_are_drawn() {
         // 12,000 songs from y 100; the view shows 300..700.
         let view = egui::Rangef::new(300.0, 700.0);
-        assert_eq!(visible_rows(100.0, 12_000, view), 5..16);
+        assert_eq!(visible_rows(100.0, 12_000, view), 4..15);
         assert_eq!(visible_rows(100.0, 3, view), 3..3, "all above the view");
         assert_eq!(visible_rows(900.0, 10, view), 0..0, "all below it");
         assert_eq!(visible_rows(650.0, 10, view), 0..3);
@@ -781,6 +906,39 @@ mod tests {
         assert_eq!(drop_row(100.0, 10, 50.0), 0, "above the first: the first");
         assert_eq!(drop_row(100.0, 10, 5_000.0), 9, "below the last: the last");
         assert_eq!(drop_row(100.0, 0, 120.0), 0);
+    }
+
+    #[test]
+    fn a_long_title_rests_slides_to_its_end_rests_and_fades_back() {
+        // 60 points too long: 2 s still, 2 s sliding at 30 a second, 2 s still at the end.
+        assert_eq!(marquee_at(0.0, 60.0), (0.0, 1.0));
+        assert_eq!(marquee_at(1.9, 60.0).0, 0.0);
+        assert_eq!(marquee_at(3.0, 60.0).0, 30.0);
+        assert_eq!(marquee_at(4.5, 60.0), (60.0, 1.0));
+        assert!(marquee_at(5.9, 60.0).1 < 0.5, "fading out before it goes back");
+        assert_eq!(marquee_at(7.0, 60.0).0, 0.0, "back at its start");
+        assert!(marquee_at(6.1, 60.0).1 < 1.0, "fading back in");
+        // A line that fits never moves, and only a moving one asks to be drawn again at once.
+        assert_eq!(marquee_at(3.0, 0.0), (0.0, 1.0));
+        assert!((marquee_wait(0.5, 60.0) - 1.5).abs() < 1e-9);
+        assert_eq!(marquee_wait(3.0, 60.0), 0.0);
+        assert!(marquee_wait(3.0, 0.0).is_infinite());
+    }
+
+    #[test]
+    fn the_cover_is_the_panel_wide_unless_the_panel_is_short() {
+        // 286 wide: 254, at prip's height.
+        assert_eq!(cover_side(286.0, 74.0, 900.0, 260.0), 254.0);
+        // Short: smaller, so the tabs' page keeps its room; never under 80.
+        assert_eq!(cover_side(286.0, 74.0, 500.0, 260.0), 148.0);
+        assert_eq!(cover_side(286.0, 74.0, 300.0, 260.0), 80.0);
+    }
+
+    #[test]
+    fn lyric_lines_fade_with_distance_from_the_sung_one() {
+        let a: Vec<f32> = (0..8).map(|i| lyric_alpha(i, Some(4))).collect();
+        assert_eq!(a, [0.3, 0.3, 0.5, 0.5, 1.0, 0.75, 0.75, 0.3]);
+        assert_eq!((lyric_alpha(0, None), lyric_alpha(1, None), lyric_alpha(2, None)), (0.75, 0.75, 0.3));
     }
 
     #[test]

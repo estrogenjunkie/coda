@@ -2,8 +2,9 @@
 //! left, its lyrics on the right and a small player card in the corner, over the whole window (not
 //! fullscreen; F11 makes it that while it is open). Its glow and the play button take the cover's
 //! colour; the lyrics move up as they are sung, the coming lines fainter and blurred; the card is
-//! frosted glass. Ctrl+I or the player bar's button opens it, Esc or the arrow at the top left closes
-//! it, and with the mouse still for 3 s the card and the title bar fade away.
+//! frosted glass. Ctrl+I or the player bar's button opens it, Esc or Back in the card's ··· menu
+//! closes it (that menu also pins the window on top), and with the mouse still for 3 s the card and
+//! the title bar fade away.
 //!
 //! Its sizes are the design's, which was drawn 1000 wide: they grow and shrink with the window's width
 //! (`k` points to a design pixel). Its blur is real (`blur.rs`), as in the design.
@@ -42,9 +43,8 @@ const MUTED: Color32 = Color32::from_rgb(141, 141, 150);
 /// The card: `rgba(21,21,23,.72)` with a `rgba(255,255,255,.08)` edge.
 const CARD_BG: Color32 = Color32::from_rgba_premultiplied(15, 15, 17, 184);
 const CARD_EDGE: Color32 = Color32::from_rgba_premultiplied(20, 20, 20, 20);
-/// A hovered button's box (`rgba(255,255,255,.07)`), and Windows' red under the close button.
+/// A hovered button's box (`rgba(255,255,255,.07)`).
 const HOVER_BG: Color32 = Color32::from_rgba_premultiplied(18, 18, 18, 18);
-const CLOSE_RED: Color32 = Color32::from_rgb(196, 43, 28);
 /// A line's track (`rgba(255,255,255,.14)`).
 const LINE_BG: Color32 = Color32::from_rgba_premultiplied(36, 36, 36, 36);
 
@@ -575,15 +575,14 @@ fn baseline_shift(galley: &Galley, size: f32) -> f32 {
     (LYRIC_H * size - glyph.font_height) / 2.0 + glyph.font_ascent - (row.pos.y + glyph.pos.y)
 }
 
-/// The title bar's parts: the bar (42 tall), the arrow back (32, 10 in) and the window's three
-/// buttons (32, 3 apart, 10 from the right).
-fn bar_parts(full: Rect, k: f32) -> (Rect, Rect, [Rect; 3]) {
+/// The title bar's parts: the bar (42 tall) and the window's two buttons, minimise and maximise (32,
+/// 3 apart, 10 from the right).
+fn bar_parts(full: Rect, k: f32) -> (Rect, [Rect; 2]) {
     let bar = Rect::from_min_size(full.min, vec2(full.width(), 42.0 * k));
     let cy = bar.center().y;
     let side = vec2(32.0 * k, 32.0 * k);
-    let leave = Rect::from_center_size(pos2(bar.left() + 26.0 * k, cy), side);
-    let buttons = std::array::from_fn(|i| Rect::from_center_size(pos2(bar.right() - 26.0 * k - (2 - i) as f32 * 35.0 * k, cy), side));
-    (bar, leave, buttons)
+    let buttons = std::array::from_fn(|i| Rect::from_center_size(pos2(bar.right() - 26.0 * k - (1 - i) as f32 * 35.0 * k, cy), side));
+    (bar, buttons)
 }
 
 /// The card's height: its rows (1.45 line height), their gaps, its padding and its 1-point edges.
@@ -1071,10 +1070,10 @@ impl CodaApp {
         moving
     }
 
-    /// The title bar, see-through: the arrow back and "Now playing" on the left, the window's buttons
-    /// on the right; its empty part moves the window.
+    /// The title bar, see-through: "Now playing" on the left, minimise and maximise on the right (Back
+    /// and Pin on top are in the card's ··· menu); its empty part moves the window.
     fn stage_bar(&mut self, ui: &mut Ui, full: Rect, k: f32) {
-        let (bar, leave, buttons) = bar_parts(full, k);
+        let (bar, buttons) = bar_parts(full, k);
         let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(bar).id_salt("stage-bar"));
         ui.set_clip_rect(full);
         let ctx = ui.ctx().clone();
@@ -1086,22 +1085,18 @@ impl CodaApp {
         }
         let mut size_button = drag.double_clicked();
         let round = CornerRadius::same((6.0 * k).round() as u8);
-        let back = ui.interact(leave, Id::new("stage-leave"), Sense::click()).on_hover_cursor(CursorIcon::PointingHand).on_hover_text("Back (Esc)");
-        ui.painter().rect_filled(leave, round, if back.hovered() { Color32::from_white_alpha(31) } else { HOVER_BG });
-        svgicon::paint(ui.painter(), Rect::from_center_size(leave.center(), vec2(15.0 * k, 15.0 * k)), "chev", TEXT, svgicon::STROKE);
-        ui.painter().text(pos2(leave.right() + 8.0 * k, leave.center().y), Align2::LEFT_CENTER, "Now playing", segoe(11.5 * k), MUTED);
+        ui.painter().text(pos2(bar.left() + 18.0 * k, bar.center().y), Align2::LEFT_CENTER, "Now playing", segoe(11.5 * k), MUTED);
         let size_tip = if fullscreen { "Leave fullscreen (F11)" } else if maximized { "Restore" } else { "Maximise" };
-        for (rect, (icon, tip)) in buttons.into_iter().zip([("min", "Minimise"), ("max", size_tip), ("x", "Close")]) {
+        for (rect, (icon, tip)) in buttons.into_iter().zip([("min", "Minimise"), ("max", size_tip)]) {
             let resp = ui.interact(rect, Id::new(("stage-wc", icon)), Sense::click()).on_hover_text(tip);
             if resp.hovered() {
-                ui.painter().rect_filled(rect, round, if icon == "x" { CLOSE_RED } else { HOVER_BG });
+                ui.painter().rect_filled(rect, round, HOVER_BG);
             }
             svgicon::paint(ui.painter(), Rect::from_center_size(rect.center(), vec2(15.0 * k, 15.0 * k)), icon, if resp.hovered() { Color32::WHITE } else { MUTED }, svgicon::STROKE);
             if resp.clicked() {
                 match icon {
                     "min" => ctx.send_viewport_cmd(ViewportCommand::Minimized(true)),
-                    "max" => size_button = true,
-                    _ => ctx.send_viewport_cmd(ViewportCommand::Close),
+                    _ => size_button = true,
                 }
             }
         }
@@ -1111,9 +1106,6 @@ impl CodaApp {
             } else {
                 ctx.send_viewport_cmd(ViewportCommand::Maximized(!maximized));
             }
-        }
-        if back.clicked() {
-            self.close_stage(&ctx);
         }
     }
 
@@ -1154,21 +1146,50 @@ impl CodaApp {
             self.like_song(&uri, !liked);
         }
         let menu_at = |r: Rect| pos2(r.left(), r.top() - 4.0);
+        // A menu opened from + or ··· stays beside it as the window is resized.
+        let (add_id, more_id) = (Id::new("stage-add"), Id::new("stage-more"));
+        self.keep_song_menu_at(add_id, menu_at(add));
+        self.keep_song_menu_at(more_id, menu_at(more));
         if card_button(&ui, add, Id::new("stage-add"), "plus", 15.0 * k, MUTED, false, song_track.is_some(), "Add to playlist", k).clicked()
             && let Some(t) = song_track
         {
             let from = self.playback.source.clone();
             self.open_add_to(t, menu_at(add), from);
+            self.song_menu_from(add_id);
         }
         let tip = if self.stage.lyrics_off { "Show lyrics" } else { "Hide lyrics" };
         if card_button(&ui, words, Id::new("stage-lyrics"), "lyrics", 15.0 * k, MUTED, false, true, tip, k).clicked() {
             self.stage.lyrics_off = !self.stage.lyrics_off;
         }
-        if card_button(&ui, more, Id::new("stage-more"), "more", 15.0 * k, MUTED, false, track.is_some(), "More", k).clicked()
+        // More: the song's menu, then the view's own rows (Pin on top, Back); with no song, those alone.
+        let more_resp = card_button(&ui, more, Id::new("stage-more"), "more", 15.0 * k, MUTED, false, true, "More", k);
+        // For a picture (`stagemenu`): the menu open.
+        if (more_resp.clicked() || (self.shot_flag("stagemenu") && self.song_menu.is_none()))
             && let Some(t) = &track
         {
             let from = self.playback.source.clone();
             self.open_song_menu(t, menu_at(more), from);
+            self.song_menu_from(more_id);
+        }
+        if track.is_none() {
+            let (pinned, mut pick) = (self.prefs.stage_on_top, None);
+            egui::Popup::menu(&more_resp).align(egui::RectAlign::TOP_START).show(|ui| {
+                fin::menu_width(ui);
+                if fin::menu_item(ui, Some("pin"), "Pin on top", None, pinned, true).clicked() {
+                    pick = Some(true);
+                    ui.close();
+                }
+                if fin::menu_item(ui, Some("chev"), "Back", Some("Esc"), false, true).clicked() {
+                    pick = Some(false);
+                    ui.close();
+                }
+            });
+            let ctx = ui.ctx().clone();
+            match pick {
+                Some(true) => self.set_stage_on_top(&ctx, !pinned),
+                Some(false) => self.close_stage(&ctx),
+                None => {}
+            }
         }
 
         // The seek row: the time so far, the line, the song's length.
@@ -1294,6 +1315,16 @@ impl CodaApp {
 mod tests {
     use super::*;
     use egui::Pos2;
+
+    #[test]
+    fn the_title_bar_has_minimise_and_maximise_only() {
+        // Back and Pin on top are in the card's menu; there is no close button.
+        let full = Rect::from_min_size(Pos2::ZERO, egui::vec2(1000.0, 625.0));
+        let (bar, [min, max]) = bar_parts(full, 1.0);
+        assert_eq!(bar.height(), 42.0);
+        assert!((max.center().x - (1000.0 - 26.0)).abs() < 1e-3, "maximise takes the right end");
+        assert!((max.center().x - min.center().x - 35.0).abs() < 1e-3);
+    }
 
     #[test]
     fn the_curves_run_from_nothing_to_all_and_ease_as_css_does() {

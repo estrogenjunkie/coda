@@ -299,8 +299,6 @@ impl Controller {
                 engine.set_volume(self.pb.volume);
                 self.engine = Some(engine);
                 self.engine_rx = Some(events);
-                // Equalizer and crossfade come from the settings; the sleep fade is ours.
-                self.apply_fade_to_new_engine();
                 true
             }
             Err(e) => {
@@ -350,8 +348,6 @@ impl Controller {
                 }
             }
             EngineEvent::Paused { uri, position_ms } => {
-                // A pause by the sleep timer has now taken effect (the queued audio played out).
-                self.restore_fade_gain();
                 if self.is_current(&uri) {
                     self.failures = 0;
                     self.pending_reload = false;
@@ -395,7 +391,6 @@ impl Controller {
                 }
             }
             EngineEvent::Stopped => {
-                self.restore_fade_gain();
                 if self.pb.status == PlayStatus::Playing {
                     self.want_play = false;
                     self.set_status(PlayStatus::Stopped);
@@ -431,13 +426,8 @@ impl Controller {
             self.set_status(PlayStatus::Paused);
             self.set_position(track.duration_ms);
             self.listen_ended();
-            if self.sleep_at_end_of_track() {
-                self.end_listening(None);
-            }
             return;
         }
-        // A sleep timer waiting for the end of this song: pause with the next one loaded.
-        let sleep_now = self.sleep_at_end_of_track();
         let rules = self.rules();
         let repeat = self.repeat();
         let advanced = match self.queue.as_mut() {
@@ -446,8 +436,7 @@ impl Controller {
         };
         if advanced {
             // Normally still playing; if the user paused meanwhile, the next track waits paused.
-            let play = self.want_play && !sleep_now;
-            self.load_current(play, 0, true);
+            self.load_current(self.want_play, 0, true);
         } else {
             self.end_of_queue();
         }
@@ -795,9 +784,6 @@ impl Controller {
         self.probe = None;
         self.recheck = None;
         self.crossfade_checked = false;
-        if play {
-            self.restore_fade_gain();
-        }
         loop {
             let Some(track) = self.queue.as_ref().and_then(|q| q.current()).cloned() else {
                 self.stop_playback();
@@ -1112,7 +1098,6 @@ impl Controller {
             PlayStatus::Playing | PlayStatus::Loading => self.pause_playback(),
             PlayStatus::Paused => {
                 self.want_play = true;
-                self.restore_fade_gain();
                 if self.reconnect.is_some() && self.sound_source() == SoundSource::Spotify {
                     self.pending_reload = true;
                     self.set_status(PlayStatus::Loading);

@@ -606,8 +606,6 @@ pub enum Command {
     SetCrossfade(u8),
     /// Where songs' sound comes from (Spotify or YouTube).
     SetSoundSource(crate::config::SoundSource),
-    /// Start, replace or cancel (`None`) the sleep timer.
-    SetSleepTimer(Option<SleepTimer>),
     /// Last.fm: save the user's API key + shared secret and run the browser approval
     /// (auth.getToken -> user approves -> auth.getSession). Replaces any existing connection.
     ConnectLastfm { api_key: String, api_secret: String },
@@ -735,22 +733,6 @@ impl Default for EqSettings {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum SleepTimer {
-    /// Stop after this many minutes (the last ~30 s fade out).
-    Minutes(u32),
-    /// Stop when the current track ends.
-    EndOfTrack,
-}
-
-/// What the sleep timer is currently doing, for display.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SleepTimerState {
-    /// Fires at this instant.
-    Until(Instant),
-    EndOfTrack,
-}
-
 /// A YouTube video that may be a song (for "Wrong song?").
 #[derive(Debug, Clone, PartialEq)]
 pub struct YtMatch {
@@ -832,8 +814,6 @@ pub enum Event {
     /// The next tracks in play order after the current one (a short preview, e.g. up to 50),
     /// for the UI's "Up next" list. Send whenever the queue or the current position changes.
     UpNext(Arc<Vec<TrackInfo>>),
-    /// The sleep timer changed (`None` = off). Sent on set, cancel and when it fires.
-    SleepTimer(Option<SleepTimerState>),
     /// Last.fm connection/scrobbling state changed.
     Lastfm(LastfmStatus),
     /// The whole play order of the playing source, for the record deck (`None`: nothing queued).

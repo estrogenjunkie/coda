@@ -15,8 +15,8 @@
 //!   heard. It is scrobbled at most once, as soon as it is eligible, with the UTC time it started
 //!   playing.
 //! - Leaving a play (another play id or track, no track) finalises it: the time up to that moment
-//!   counts, then it is gone. [`Tracker::finalise`] does the same on purpose (sleep timer,
-//!   logout, shutdown); if the same play is resumed afterwards it counts as a new play.
+//!   counts, then it is gone. [`Tracker::finalise`] does the same on purpose
+//!   (logout, shutdown); if the same play is resumed afterwards it counts as a new play.
 
 use std::time::{Duration, Instant};
 
@@ -194,7 +194,7 @@ impl Tracker {
             if !playing {
                 return out;
             }
-            // Played again after being finalised on purpose (e.g. resumed after the sleep timer).
+            // Played again after being finalised on purpose (e.g. played again after logging back in).
             *play = Play::new(play_id, t);
         }
 
@@ -220,7 +220,7 @@ impl Tracker {
         out
     }
 
-    /// End the current play now (sleep timer, logout, shutdown): an eligible play that wasn't
+    /// End the current play now (logout, shutdown): an eligible play that wasn't
     /// scrobbled yet is, an ineligible one is dropped.
     pub fn finalise(&mut self, now: Instant) -> Vec<Output> {
         let mut out = Vec::new();
@@ -538,7 +538,7 @@ mod tests {
 
     #[test]
     fn finalising_scrobbles_only_an_eligible_play() {
-        // Sleep timer pause before the threshold: nothing.
+        // Ended on purpose before the threshold: nothing.
         let mut sim = Sim::new();
         sim.load(track("spotify:track:a", 300), PlayStatus::Playing);
         sim.run(100_000);

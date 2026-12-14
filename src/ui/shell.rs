@@ -434,6 +434,24 @@ impl CodaApp {
         }
     }
 
+    /// The Now playing view's window level: over every other window while pinned. Moving and
+    /// resizing it work the same either way.
+    pub(super) fn stage_window_level(&self) -> WindowLevel {
+        if self.prefs.stage_on_top { WindowLevel::AlwaysOnTop } else { WindowLevel::Normal }
+    }
+
+    /// Pin on top (the Now playing view's menu): kept for next time, and applied at once while the
+    /// view has the window.
+    pub(super) fn set_stage_on_top(&mut self, ctx: &egui::Context, on_top: bool) {
+        if self.prefs.stage_on_top != on_top {
+            self.prefs.stage_on_top = on_top;
+            self.prefs_changed();
+        }
+        if self.shell.before_stage.is_some() {
+            root_cmd(ctx, ViewportCommand::WindowLevel(self.stage_window_level()));
+        }
+    }
+
     fn remember_mini_position(&mut self, ctx: &egui::Context) {
         // Right after a switch the reported position may still be the full window's.
         if !self.shell.mini || self.shell.settle > 0 {
@@ -526,6 +544,7 @@ impl CodaApp {
         if let Some(hwnd) = hwnd {
             super::window::keep_shape(hwnd, Some(STAGE_SIZE.x / STAGE_SIZE.y), STAGE_MIN_SIZE.x as i32);
         }
+        root_cmd(ctx, ViewportCommand::WindowLevel(self.stage_window_level()));
         log::info!("Now playing window: {} x {} (16:10), from {:?}{}", view.x, view.y, size, if maximized { ", maximized" } else { "" });
         self.shell.settle = SETTLE_FRAMES;
         ctx.request_repaint();
@@ -537,6 +556,8 @@ impl CodaApp {
         self.let_stage_shape_go();
         // A view without a window of its own (pictures) has nothing to put back.
         let Some(back) = self.shell.before_stage else { return };
+        // The full window is never pinned.
+        root_cmd(ctx, ViewportCommand::WindowLevel(WindowLevel::Normal));
         self.remember_stage_size(ctx);
         self.shell.before_stage = None;
         let zoom = ctx.zoom_factor();

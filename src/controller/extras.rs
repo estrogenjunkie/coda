@@ -1,47 +1,26 @@
-//! Audio extras on the controller side: equalizer and crossfade settings, when to crossfade, and
-//! the sleep timer.
+//! Audio extras on the controller side: equalizer and crossfade settings, and when to crossfade.
 //!
 //! Crossfade: while a track plays, the controller works out when its last `fade` seconds begin
 //! (from the playback position it already extrapolates for the UI) and, at that moment, does what
 //! a natural end of track does: counts the play, moves the queue on, and starts the next track,
 //! but through [`Engine::crossfade_to`](crate::engine::Engine::crossfade_to) so the two overlap.
 //! The next track is the current one from then on. With nothing to crossfade into (end of the
-//! queue, a sleep timer set to the end of the song, very short tracks) the track just ends as
+//! queue, very short tracks) the track just ends as
 //! before. Skips, seeks and pauses during the fade end it gracefully inside the engine.
-//!
-//! Sleep timer: `Minutes(n)` pauses at a set time; over its last 30 s the engine's fade gain
-//! (separate from the user's volume) glides to silence, and it is restored once the pause has
-//! taken effect. `EndOfTrack` pauses when the current song ends, with the next song loaded and
-//! paused so play continues from there.
 
 use std::time::{Duration, Instant};
 
 use super::{Controller, lock, user_error};
 use crate::config::SoundSource;
 use crate::engine::{self, MAX_CROSSFADE_SECS};
-use crate::model::{EqSettings, Event, PlayStatus, SleepTimer, SleepTimerState, TrackInfo, YtMatch};
+use crate::model::{EqSettings, Event, PlayStatus, TrackInfo, YtMatch};
 
 /// Crossfades shorter than this are not worth doing (the track just ends instead).
 const MIN_CROSSFADE_MS: u32 = 1_000;
 /// Songs of Up next kept fetched with YouTube sound.
 const FETCH_AHEAD: usize = 3;
-/// The sleep timer fades the sound out over its last 30 seconds.
-const SLEEP_FADE: Duration = Duration::from_secs(30);
-/// Cancelling the sleep timer mid-fade brings the sound back up over this long.
-const SLEEP_FADE_UNDO: Duration = Duration::from_secs(1);
-/// Longest sleep timer.
-const MAX_SLEEP_MINUTES: u32 = 24 * 60;
 /// Deadlines this close count as reached (timers can fire a hair early or late).
 const DEADLINE_SLACK: Duration = Duration::from_millis(5);
-
-/// A running sleep timer.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum SleepPlan {
-    /// Pause at `fire`; `fading` once the last 30 s have begun.
-    At { fire: Instant, fading: bool },
-    /// Pause when the current track ends.
-    EndOfTrack,
-}
 
 /// How a track is started: a plain load, or a crossfade from the one playing.
 #[derive(Debug, Clone, Copy)]
@@ -69,17 +48,6 @@ pub(super) fn crossfade_length_ms(fade_ms: u32, left_ms: u32, next_duration_ms: 
         fade = fade.min(next_duration_ms / 2);
     }
     (fade >= MIN_CROSSFADE_MS).then_some(fade)
-}
-
-/// "in 45 minutes", "in 1 hour", "in 1 hour 30 minutes".
-fn describe_minutes(minutes: u32) -> String {
-    let unit = |n: u32, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
-    let (hours, rest) = (minutes / 60, minutes % 60);
-    match (hours, rest) {
-        (0, m) => unit(m, "minute", "minutes"),
-        (h, 0) => unit(h, "hour", "hours"),
-        (h, m) => format!("{} {}", unit(h, "hour", "hours"), unit(m, "minute", "minutes")),
-    }
 }
 
 impl Controller {
@@ -244,7 +212,6 @@ impl Controller {
     pub(super) fn crossfade_planned(&self) -> bool {
         self.crossfade_on()
             && !self.crossfade_checked
-            && self.sleep != Some(SleepPlan::EndOfTrack)
             && self.pb.track.as_ref().is_some_and(|t| crossfade_start_ms(t.duration_ms, self.crossfade_ms).is_some())
     }
 
@@ -258,7 +225,6 @@ impl Controller {
             || self.reconnect.is_some()
             || self.probe.is_some()
             || self.engine.is_none()
-            || self.sleep == Some(SleepPlan::EndOfTrack)
         {
             return None;
         }
@@ -315,134 +281,15 @@ impl Controller {
         true
     }
 
-    // ------------------------------------------------------------ sleep timer
-
-    pub(super) fn cmd_set_sleep_timer(&mut self, timer: Option<SleepTimer>) {
-        let was_fading = matches!(self.sleep, Some(SleepPlan::At { fading: true, .. }));
-        let had_timer = self.sleep.is_some();
-        let now = Instant::now();
-        let (plan, status) = match timer {
-            None | Some(SleepTimer::Minutes(0)) => (None, had_timer.then(|| "Sleep timer off.".to_owned())),
-            Some(SleepTimer::Minutes(minutes)) => {
-                let minutes = minutes.min(MAX_SLEEP_MINUTES);
-                let fire = now + Duration::from_secs(u64::from(minutes) * 60);
-                let status = format!("Sleep timer set: music pauses in {}.", describe_minutes(minutes));
-                (Some(SleepPlan::At { fire, fading: false }), Some(status))
-            }
-            Some(SleepTimer::EndOfTrack) => {
-                (Some(SleepPlan::EndOfTrack), Some("Sleep timer set: music pauses when this song ends.".to_owned()))
-            }
-        };
-        self.sleep = plan;
-        if was_fading && let Some(engine) = &self.engine {
-            // The old timer had started fading the sound out: bring it back.
-            engine.fade_gain_to(1.0, SLEEP_FADE_UNDO);
-        }
-        log::info!("sleep timer: {:?}", self.sleep);
-        self.ui.send(Event::SleepTimer(self.sleep_state()));
-        if let Some(status) = status {
-            self.ui.send(Event::Status(status));
-        }
-        // "Pause at the end of this song" and crossfading exclude each other.
-        self.crossfade_checked = false;
-        self.refresh_preload();
-    }
-
-    fn sleep_state(&self) -> Option<SleepTimerState> {
-        match self.sleep? {
-            SleepPlan::At { fire, .. } => Some(SleepTimerState::Until(fire)),
-            SleepPlan::EndOfTrack => Some(SleepTimerState::EndOfTrack),
-        }
-    }
-
-    fn sleep_deadline(&self) -> Option<Instant> {
-        match self.sleep? {
-            SleepPlan::At { fire, fading: false } => Some(fire.checked_sub(SLEEP_FADE).unwrap_or(fire)),
-            SleepPlan::At { fire, fading: true } => Some(fire),
-            SleepPlan::EndOfTrack => None,
-        }
-    }
-
-    fn check_sleep_timer(&mut self, now: Instant) {
-        let Some(SleepPlan::At { fire, fading }) = self.sleep else { return };
-        let now = now + DEADLINE_SLACK;
-        if now >= fire {
-            self.fire_sleep_timer();
-        } else if !fading && now + SLEEP_FADE >= fire {
-            self.sleep = Some(SleepPlan::At { fire, fading: true });
-            log::info!("sleep timer: fading out");
-            if let Some(engine) = &self.engine {
-                engine.fade_gain_to(0.0, fire.saturating_duration_since(Instant::now()));
-            }
-        }
-    }
-
-    /// The timer ran out: pause (if playing) and say so.
-    fn fire_sleep_timer(&mut self) {
-        self.sleep = None;
-        let playing = self.want_play || matches!(self.pb.status, PlayStatus::Playing | PlayStatus::Loading);
-        // Listening along would start the music again with the host's next song.
-        self.end_listening(None);
-        if playing {
-            self.pause_playback();
-            // The listener has probably fallen asleep: this play ends here (scrobbled only if it
-            // was already heard long enough); resuming tomorrow is a new play.
-            self.finalise_scrobble_play();
-        }
-        // The fade left the sound silent. Restore it once the pause has taken effect (the engine
-        // reports `Paused` after the queued audio has played out), or before anything plays
-        // again; never right away, as a pause made just before may still be playing out.
-        self.fade_restore_pending = self.engine.is_some();
-        log::info!("sleep timer: done");
-        self.ui.send(Event::SleepTimer(None));
-        self.ui.send(Event::Status(if playing { "Sleep timer: music paused." } else { "Sleep timer ended." }.into()));
-    }
-
-    /// Called at the natural end of a track: if the timer waits for it, it fires now. Returns
-    /// whether it did (the caller then loads the next track paused).
-    pub(super) fn sleep_at_end_of_track(&mut self) -> bool {
-        if self.sleep != Some(SleepPlan::EndOfTrack) {
-            return false;
-        }
-        self.sleep = None;
-        log::info!("sleep timer: the song ended");
-        self.ui.send(Event::SleepTimer(None));
-        self.ui.send(Event::Status("Sleep timer: music paused.".into()));
-        true
-    }
-
-    /// Undo the sleep timer's fade-out (after its pause), before anything plays again.
-    pub(super) fn restore_fade_gain(&mut self) {
-        if !self.fade_restore_pending {
-            return;
-        }
-        self.fade_restore_pending = false;
-        if let Some(engine) = &self.engine {
-            engine.set_fade_gain(1.0);
-        }
-    }
-
-    /// Bring a newly created engine in line with the sleep timer (it starts at full gain).
-    pub(super) fn apply_fade_to_new_engine(&mut self) {
-        self.fade_restore_pending = false;
-        if let (Some(engine), Some(SleepPlan::At { fire, fading: true })) = (&self.engine, self.sleep) {
-            engine.fade_gain_to(0.0, fire.saturating_duration_since(Instant::now()));
-        }
-    }
-
     // ------------------------------------------------------------ timers
 
     /// The next moment `on_deadline` has something to do.
     pub(super) fn next_deadline(&self) -> Option<Instant> {
-        match (self.sleep_deadline(), self.crossfade_due()) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (a, b) => a.or(b),
-        }
+        self.crossfade_due()
     }
 
     pub(super) fn on_deadline(&mut self) {
         let now = Instant::now();
-        self.check_sleep_timer(now);
         if self.crossfade_due().is_some_and(|at| at <= now + DEADLINE_SLACK) {
             self.on_crossfade_due();
         }
@@ -489,15 +336,5 @@ mod tests {
                 }
             }
         }
-    }
-
-    #[test]
-    fn sleep_timer_wording() {
-        assert_eq!(describe_minutes(1), "1 minute");
-        assert_eq!(describe_minutes(45), "45 minutes");
-        assert_eq!(describe_minutes(60), "1 hour");
-        assert_eq!(describe_minutes(120), "2 hours");
-        assert_eq!(describe_minutes(90), "1 hour 30 minutes");
-        assert_eq!(describe_minutes(61), "1 hour 1 minute");
     }
 }

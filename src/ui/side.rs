@@ -36,6 +36,7 @@ impl CodaApp {
         let mut icon = self.prefs.app_icon;
         kit::row(ui, &p, "App icon", None, false, true, 180.0, |ui| {
             egui::ComboBox::from_id_salt("app_icon_choice").width(170.0).selected_text(label(icon)).show_ui(ui, |ui| {
+                fin::menu_packed(ui);
                 for choice in [AppIcon::Automatic, AppIcon::Silver, AppIcon::Black] {
                     fin::choice(ui, &mut icon, choice, label(choice));
                 }
@@ -58,6 +59,7 @@ impl CodaApp {
         let mut theme = self.prefs.theme;
         kit::row(ui, &p, "Theme", None, false, true, 180.0, |ui| {
             egui::ComboBox::from_id_salt("theme_choice").width(170.0).selected_text(label(theme)).show_ui(ui, |ui| {
+                fin::menu_packed(ui);
                 for mode in [ThemeMode::System, ThemeMode::Light, ThemeMode::Dark] {
                     fin::choice(ui, &mut theme, mode, label(mode));
                 }
@@ -112,6 +114,7 @@ impl CodaApp {
         let mut speed = self.prefs.motion_speed;
         kit::row(ui, &p, "Motion", Some("How quickly things move and fade"), false, true, 180.0, |ui| {
             egui::ComboBox::from_id_salt("motion_choice").width(170.0).selected_text(label(speed)).show_ui(ui, |ui| {
+                fin::menu_packed(ui);
                 for choice in [MotionSpeed::Snappy, MotionSpeed::Normal, MotionSpeed::Relaxed] {
                     fin::choice(ui, &mut speed, choice, label(choice));
                 }
@@ -137,6 +140,7 @@ impl CodaApp {
         let mut wide = self.prefs.wide_screens;
         kit::row(ui, &p, "Wide screens", Some("How pages use a very wide window"), false, true, 180.0, |ui| {
             egui::ComboBox::from_id_salt("wide_choice").width(170.0).selected_text(label(wide)).show_ui(ui, |ui| {
+                fin::menu_packed(ui);
                 for choice in [WideScreens::Centred, WideScreens::Fill, WideScreens::Split] {
                     fin::choice(ui, &mut wide, choice, label(choice));
                 }
@@ -159,6 +163,7 @@ impl CodaApp {
         let mut anim = self.prefs.page_animation;
         kit::row(ui, &p, "Page animation", Some("When you switch pages"), false, true, 180.0, |ui| {
             egui::ComboBox::from_id_salt("page_anim_choice").width(170.0).selected_text(label(anim)).show_ui(ui, |ui| {
+                fin::menu_packed(ui);
                 for choice in [PageAnimation::None, PageAnimation::Rise, PageAnimation::TopFirst] {
                     fin::choice(ui, &mut anim, choice, label(choice));
                 }
@@ -261,6 +266,7 @@ impl CodaApp {
                     .width(160.0)
                     .selected_text(if w.whole_window { "The whole window" } else { "The songs" })
                     .show_ui(ui, |ui| {
+                        fin::menu_packed(ui);
                         fin::choice(ui, &mut w.whole_window, false, "The songs");
                         fin::choice(ui, &mut w.whole_window, true, "The whole window");
                     });
@@ -268,6 +274,7 @@ impl CodaApp {
             let fit = FITS.iter().find(|f| f.0 == w.fit).map_or(FITS[0].1, |f| f.1);
             kit::row(ui, &p, "Fit", None, false, true, 180.0, |ui| {
                 egui::ComboBox::from_id_salt("wallpaper_fit").width(160.0).selected_text(fit).show_ui(ui, |ui| {
+                    fin::menu_packed(ui);
                     for (choice, name) in FITS {
                         fin::choice(ui, &mut w.fit, choice, name);
                     }

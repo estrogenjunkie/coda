@@ -1,7 +1,7 @@
 //! egui user interface.
 //!
 //! Layout: playlists (left), Home or a list's page with Songs / Up next / Blocked tabs and a status
-//! line (middle), the record deck (right, Ctrl+D hides it), player bar (bottom); or the compact
+//! line (middle), the side panel (right: the playing song, lyrics, Up next, Friends), player bar (bottom); or the compact
 //! mini player. The sidebar and side panel keep the widths the user drags their edges to, also after
 //! a restart (see `frame.rs`).
 //! Settings opens in a window of its own docked beside the main one, as in Glint (or small in its
@@ -65,7 +65,7 @@ use tokio::sync::mpsc::UnboundedSender;
 use crate::config::{Paths, PlaylistFilter, Settings, ThemeMode};
 use crate::controller::SharedSettings;
 use crate::model::{
-    Command, Event, LastfmStatus, LikesWaiting, PlayStatus, PlaybackState, PlaylistSummary, ShuffleRules, SleepTimerState,
+    Command, Event, LastfmStatus, LikesWaiting, PlayStatus, PlaybackState, PlaylistSummary, ShuffleRules,
     Source, TrackInfo, UserProfile, DeckState, SourceInfo,
 };
 use crate::text::{contains_folded, fold};
@@ -149,8 +149,6 @@ fn only<'a>(mut hits: impl Iterator<Item = &'a PlaylistSummary>) -> Option<&'a P
 }
 
 const SETTINGS_SAVE_DELAY: Duration = Duration::from_millis(800);
-/// A sleep timer this far past its end without word from the controller is dropped from view.
-const SLEEP_TIMER_STALE: Duration = Duration::from_secs(60);
 pub(super) const STATUS_TOAST_TIME: Duration = Duration::from_secs(5);
 const MAX_TOASTS: usize = 5;
 const PLAYLIST_SEARCH_ID: &str = "playlist_search";
@@ -287,7 +285,6 @@ pub struct CodaApp {
     likes_waiting: LikesWaiting,
     blocked: Arc<HashSet<String>>,
     up_next: Option<Arc<Vec<TrackInfo>>>,
-    sleep_timer: Option<SleepTimerState>,
     /// The playing source's whole play order, for the record.
     deck: Option<Arc<DeckState>>,
     /// Songs heard in each list's current shuffle round, by `Source::cache_key`.
@@ -510,7 +507,6 @@ impl CodaApp {
             likes_waiting: LikesWaiting::default(),
             blocked: Arc::default(),
             up_next: None,
-            sleep_timer: None,
             deck: None,
             round_progress: Arc::default(),
             middle_tab: MiddleTab::Songs,
@@ -796,6 +792,7 @@ impl CodaApp {
             s.sidebar_folded = p.sidebar_folded;
             s.panel_medium = p.panel_medium;
             s.panel_record = p.panel_record;
+            s.panel_tint = p.panel_tint;
             s.liked_pinned = p.liked_pinned;
             s.friends_layout = p.friends_layout;
             s.friends_links_open = p.friends_links_open;
@@ -807,6 +804,7 @@ impl CodaApp {
             s.main_window_rect = p.main_window_rect;
             s.main_window_maximized = p.main_window_maximized;
             s.stage_window_size = p.stage_window_size;
+            s.stage_on_top = p.stage_on_top;
             s.page_animation = p.page_animation;
             s.motion_speed = p.motion_speed;
             s.song_size = p.song_size;
@@ -999,6 +997,21 @@ impl CodaApp {
         }
     }
 
+    /// Where the music plays from (its playlist, album, artist, Liked Songs or mix), while a song is
+    /// loaded: what Go to playlist opens. None while listening along, which plays no list here.
+    pub(super) fn playing_source(&self) -> Option<Source> {
+        self.playback.track.as_ref()?;
+        self.playback.source.clone().or_else(|| self.deck.as_ref().map(|d| d.source.clone()))
+    }
+
+    /// Go to playlist: the page of the list the music plays from, out of the Now playing view (which
+    /// would hide it).
+    pub(super) fn go_to_playing_source(&mut self, ctx: &egui::Context) {
+        let Some(source) = self.playing_source() else { return };
+        self.close_stage(ctx);
+        self.open_source(source, false);
+    }
+
     /// Whether the logged-in user created this playlist. Falls back to comparing the owner name
     /// for playlist lists cached before `owned` existed.
     fn is_own_playlist(&self, p: &PlaylistSummary) -> bool {
@@ -1142,7 +1155,6 @@ impl CodaApp {
                 if self.shell.mini {
                     self.toggle_mini(ctx);
                 }
-                self.sleep_timer = None;
                 self.auth = AuthState::NeedLogin;
                 self.profile = None;
                 self.reopened_last_source = false;
@@ -1264,7 +1276,6 @@ impl CodaApp {
                 }
                 self.webapi_message = message;
             }
-            Event::SleepTimer(state) => self.sleep_timer = state,
             // Shown in Settings → Last.fm (anything urgent also comes as Status / Error).
             Event::Lastfm(status) => self.lastfm = status,
             Event::Deck(deck) => self.deck = deck,
@@ -1397,12 +1408,11 @@ impl CodaApp {
             return;
         }
         let mini = self.shell.mini;
-        let (focus_filter, focus_search, toggle_mini, toggle_deck, show_playing, open_settings) = ui.input_mut(|i| {
+        let (focus_filter, focus_search, toggle_mini, show_playing, open_settings) = ui.input_mut(|i| {
             (
                 keys::take(i, Modifiers::CTRL, Key::F),
                 keys::take(i, Modifiers::CTRL, Key::L),
                 keys::take(i, Modifiers::CTRL, Key::M),
-                keys::take(i, Modifiers::CTRL, Key::D),
                 keys::take(i, Modifiers::CTRL, Key::J),
                 keys::take(i, Modifiers::CTRL, Key::Comma),
             )
@@ -1461,8 +1471,8 @@ impl CodaApp {
             self.close_stage(&ctx);
             return;
         }
-        // The Final design's keys: Ctrl+B folds or opens the sidebar, Ctrl+P (and Ctrl+D, until the record
-        // gets its own switch) opens or closes the side panel, Ctrl+Z undoes the newest note's change.
+        // The Final design's keys: Ctrl+B folds or opens the sidebar, Ctrl+P opens or closes the side
+        // panel, Ctrl+Z undoes the newest note's change.
         let width = ui.ctx().content_rect().width();
         let typing = ui.ctx().text_edit_focused();
         let (toggle_side, toggle_panel, undo, help) = ui.input_mut(|i| {
@@ -1528,9 +1538,6 @@ impl CodaApp {
             } else {
                 self.toggle_side_panel(width);
             }
-        }
-        if toggle_deck {
-            self.toggle_panel_record();
         }
         if undo {
             self.undo_newest();
@@ -1694,15 +1701,6 @@ fn rgb(c: [u8; 3]) -> egui::Color32 {
     egui::Color32::from_rgb(c[0], c[1], c[2])
 }
 
-/// How long until a countdown that ends at `until` shows the next whole second.
-fn until_next_second(until: Instant, now: Instant) -> Duration {
-    let left = until.saturating_duration_since(now);
-    if left.is_zero() {
-        Duration::from_secs(1)
-    } else {
-        Duration::from_millis(u64::from(left.subsec_millis()) + 15)
-    }
-}
 
 impl CodaApp {
     /// Periodic repaints while something on screen moves on its own. Only called for drawn
@@ -1710,9 +1708,6 @@ impl CodaApp {
     fn schedule_repaint(&self, ctx: &egui::Context) {
         if self.is_playing() {
             ctx.request_repaint_after(Duration::from_millis(250));
-        }
-        if let Some(SleepTimerState::Until(at)) = self.sleep_timer {
-            ctx.request_repaint_after(until_next_second(at, Instant::now()));
         }
     }
 }
@@ -1730,12 +1725,6 @@ impl eframe::App for CodaApp {
         self.shell_logic(ctx);
         self.updater_logic(ctx);
         self.flush_settings_if_due(ctx);
-        if let Some(SleepTimerState::Until(at)) = self.sleep_timer
-            && Instant::now().saturating_duration_since(at) > SLEEP_TIMER_STALE
-        {
-            // The controller reports the timer firing; if that never came, stop showing "0:00".
-            self.sleep_timer = None;
-        }
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
@@ -1897,13 +1886,6 @@ mod tests {
 
     fn toasts(errors: &[bool]) -> Vec<Toast> {
         errors.iter().enumerate().map(|(i, &error)| Toast { text: i.to_string(), error, created: Instant::now(), undo: None }).collect()
-    }
-
-    #[test]
-    fn countdown_ticks_on_whole_seconds() {
-        let now = Instant::now();
-        assert_eq!(until_next_second(now + Duration::from_millis(2_300), now), Duration::from_millis(315));
-        assert_eq!(until_next_second(now, now + Duration::from_secs(5)), Duration::from_secs(1));
     }
 
     #[test]

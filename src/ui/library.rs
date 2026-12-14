@@ -537,7 +537,7 @@ fn already_ask(already: &AlreadyIn, name: &str) -> AlreadyAsk {
 /// A playlist's right-click menu (list rows and sleeves): pin, edit details, find duplicates,
 /// delete or remove. Sets `menu` to what was picked.
 pub(super) fn playlist_menu(ui: &mut Ui, uri: &str, pinned: bool, editable: bool, menu: &mut Option<RowMenu>) {
-    ui.set_width(210.0);
+    fin::menu_width(ui);
     if fin::menu_item(ui, Some("pin"), if pinned { "Unpin" } else { "Pin to the top" }, None, false, true).clicked() {
         *menu = Some(RowMenu::Pin(uri.to_owned(), !pinned));
         ui.close();

@@ -27,7 +27,6 @@ pub const ICONS: &[(&str, f32, Paint, &str)] = &[
     ("repeat", 24.0, Paint::Stroke, "<path d=\"M17 3l3 3-3 3M4 11V9a3 3 0 0 1 3-3h13M7 21l-3-3 3-3M20 13v2a3 3 0 0 1-3 3H4\"/>"),
     ("vol", 24.0, Paint::Stroke, "<path d=\"M4 9h4l5-4v14l-5-4H4zM16 9a4 4 0 0 1 0 6M19 6a8 8 0 0 1 0 12\"/>"),
     ("volx", 24.0, Paint::Stroke, "<path d=\"M4 9h4l5-4v14l-5-4H4zM16 9.5l5 5M21 9.5l-5 5\"/>"),
-    ("sleep", 24.0, Paint::Stroke, "<path d=\"M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z\"/>"),
     ("mini", 24.0, Paint::Stroke, "<path d=\"M3 5h18v14H3z\"/><path d=\"M12 12h7v5h-7z\"/>"),
     ("view", 24.0, Paint::Stroke, "<rect x=\"3\" y=\"5\" width=\"18\" height=\"14\" rx=\"2\"/><rect x=\"6\" y=\"8.5\" width=\"5\" height=\"7\" rx=\"1\"/><path d=\"M13.5 10.5h4.5M13.5 13.5h3\"/>"),
     ("gear", 24.0, Paint::Stroke, "<path d=\"M4 7h9M17 7h3M4 17h3M11 17h9\"/><circle cx=\"15\" cy=\"7\" r=\"2\"/><circle cx=\"9\" cy=\"17\" r=\"2\"/>"),

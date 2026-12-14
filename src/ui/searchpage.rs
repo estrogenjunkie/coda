@@ -142,19 +142,18 @@ fn highlight_job(text: &str, found: Option<Range<usize>>, font: egui::FontId, co
 fn chips(ui: &Ui, p: &Palette, left: f32, w: f32, top: f32, chosen: u8) -> (Vec<Rect>, Option<u8>) {
     let (mut x, mut y) = (left, top);
     let mut placed = Vec::with_capacity(CHIPS.len());
-    let mut clicked = None;
-    for (k, name) in CHIPS.iter().enumerate() {
+    for name in CHIPS {
         if x > left && x + fin::chip_w(ui, name, false) > left + w {
             x = left;
             y += 26.0 + 8.0;
         }
-        let resp = fin::chip(ui, p, pos2(x, y + 13.0), Id::new(("search-chip", k)), name, None, chosen == k as u8, false);
-        if resp.clicked() {
-            clicked = Some(k as u8);
-        }
-        x = resp.rect.right() + 8.0;
-        placed.push(resp.rect);
+        let rect = fin::chip_rect(ui, pos2(x, y + 13.0), name, false);
+        x = rect.right() + 8.0;
+        placed.push(rect);
     }
+    let row: Vec<(Rect, &str, bool)> = placed.iter().zip(CHIPS).map(|(&r, name)| (r, name, false)).collect();
+    let resps = fin::chip_choice(ui, p, Id::new("search-chips"), pos2(left, top), &row, Some(usize::from(chosen)));
+    let clicked = resps.iter().position(|r| r.clicked()).map(|k| k as u8);
     (placed, clicked)
 }
 
@@ -201,7 +200,7 @@ fn user_row(ui: &mut Ui, p: &Palette, rect: Rect, u: &Card, q: &str, picture: &m
     let user = u.uri.strip_prefix("spotify:user:").unwrap_or_default();
     let mut act = resp.clicked().then(|| Act::User(user.to_owned()));
     resp.context_menu(|ui| {
-        ui.set_width(200.0);
+        fin::menu_width(ui);
         if fin::menu_item(ui, Some("person"), "Open profile", None, false, true).clicked() {
             act = Some(Act::User(user.to_owned()));
             ui.close();
@@ -218,7 +217,7 @@ fn user_row(ui: &mut Ui, p: &Palette, rect: Rect, u: &Card, q: &str, picture: &m
 /// A playlist's, album's or artist's card's right-click menu: Open and Copy link.
 fn card_menu(resp: &egui::Response, uri: &str, act: &mut Option<Act>) {
     resp.context_menu(|ui| {
-        ui.set_width(200.0);
+        fin::menu_width(ui);
         if fin::menu_item(ui, Some("chevr"), "Open", None, false, true).clicked() {
             *act = Some(Act::Open(source_of(uri)));
             ui.close();
@@ -630,7 +629,7 @@ impl CodaApp {
             let source = Source::Playlist(uri.clone());
             let playing = self.playback.track.is_some() && self.playback.source.as_ref() == Some(&source);
             let sleeve = super::sidebar::Sleeve { source, name: name.clone(), image: image.clone(), count: None, uri: None, editable: false };
-            self.paint_sleeve(ui, art, &sleeve, playing, resp.hovered(), 0.20);
+            self.paint_sleeve(ui, art, &sleeve, playing, resp.hovered());
         } else if !self.images.paint(ui, image.as_deref(), art, r, p.widget_bg) {
             svgicon::paint(&painter, art.shrink(26.0), if round { "artist" } else { "note" }, p.text_weak, svgicon::STROKE);
         }
@@ -726,11 +725,11 @@ impl CodaApp {
         let pic = Rect::from_min_size(pos2(if round { at.x + (cw - size) / 2.0 } else { at.x }, at.y), vec2(size, size));
         let r = if round { (size / 2.0) as u8 } else { 4 };
         if card.uri.starts_with("spotify:playlist:") {
-            // A playlist: its sleeve, with the record peeking out (`sl`).
+            // A playlist: its sleeve (`sl`), its record out while it plays.
             let source = Source::Playlist(card.uri.clone());
             let playing = self.playback.track.is_some() && self.playback.source.as_ref() == Some(&source);
             let sleeve = super::sidebar::Sleeve { source, name: card.name.clone(), image: card.image.clone(), count: None, uri: None, editable: false };
-            on_top.add(self.paint_sleeve(ui, pic, &sleeve, playing, resp.hovered(), 0.20));
+            on_top.add(self.paint_sleeve(ui, pic, &sleeve, playing, resp.hovered()));
         } else {
             if !self.images.paint(ui, card.image.as_deref(), pic, r, p.widget_bg) {
                 svgicon::paint(ui.painter(), pic.shrink(size * 0.3), if round { "artist" } else { "album" }, p.text_weak, svgicon::STROKE);

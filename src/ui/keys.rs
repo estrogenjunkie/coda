@@ -66,7 +66,6 @@ pub(super) const GROUPS: &[(&str, &[(&str, &str)])] = &[
         &[
             ("Ctrl B", "Sidebar"),
             ("Ctrl P", "Side panel"),
-            ("Ctrl D", "Record on the side panel"),
             ("Ctrl M", "Mini player"),
             ("Ctrl I", "Now playing view"),
             ("F11", "Fullscreen, in Now playing"),

@@ -212,14 +212,20 @@ impl CodaApp {
             // Bottom-aligned with the greeting block (`align-items: flex-end`).
             (block_h, y + block_h - 26.0, left + cw - chips_w)
         };
-        for (chip, label, g) in chips {
-            let w = g.size().x + 24.0;
-            let rect = Rect::from_min_size(pos2(x, chips_y), vec2(w, 26.0));
-            if chip_at(ui, &p, rect, Id::new(("home-chip", &label)), g, self.home.chip == chip) {
-                self.home.chip = chip;
-                self.home.flow = 0;
-            }
-            x = rect.right() + 8.0;
+        let origin = pos2(x, chips_y);
+        let row: Vec<(Rect, &str, bool)> = chips
+            .iter()
+            .map(|(_, label, g)| {
+                let rect = Rect::from_min_size(pos2(x, chips_y), vec2(g.size().x + 24.0, 26.0));
+                x = rect.right() + 8.0;
+                (rect, label.as_str(), false)
+            })
+            .collect();
+        let chosen = chips.iter().position(|(chip, ..)| self.home.chip == *chip);
+        let resps = fin::chip_choice(ui, &p, Id::new("home-chips"), origin, &row, chosen);
+        if let Some(k) = resps.iter().position(|r| r.clicked()) {
+            self.home.chip = chips[k].0;
+            self.home.flow = 0;
         }
         y + block_h
     }
@@ -523,19 +529,23 @@ impl CodaApp {
         let (top, head) = self.home_section(ui, left, cw, y, "For you");
         // The mood chips after the title (24 tall, 10 either side, 11 px).
         let title_w = ui.fonts_mut(|f| f.layout_no_wrap("For you".to_owned(), bold(13.5), Color32::WHITE)).size().x;
-        let mut x = head.left() + title_w + 10.0 + 6.0;
+        let first = head.left() + title_w + 10.0 + 6.0;
+        let mut x = first;
+        let mut moods = Vec::new();
         for m in std::iter::once(None).chain(MOODS.iter().map(|m| Some(*m))) {
             let label = m.unwrap_or("All");
-            let g = ui.fonts_mut(|f| f.layout_no_wrap(label.to_owned(), medium(11.0), p.text));
-            let w = g.size().x + 20.0;
+            let w = fin::chip_w(ui, label, true);
             if x + w > head.right() - 60.0 {
                 break;
             }
-            let rect = Rect::from_min_size(pos2(x, head.center().y - 12.0), vec2(w, 24.0));
-            if chip_at(ui, &p, rect, Id::new(("mood", label)), g, mood == m) {
-                self.home.mood = m;
-            }
-            x = rect.right() + 8.0;
+            moods.push((m, Rect::from_min_size(pos2(x, head.center().y - 12.0), vec2(w, 24.0))));
+            x += w + 8.0;
+        }
+        let row: Vec<(Rect, &str, bool)> = moods.iter().map(|&(m, r)| (r, m.unwrap_or("All"), true)).collect();
+        let chosen = moods.iter().position(|&(m, _)| mood == m);
+        let resps = fin::chip_choice(ui, &p, Id::new("mood-chips"), pos2(first, head.top()), &row, chosen);
+        if let Some(k) = resps.iter().position(|r| r.clicked()) {
+            self.home.mood = moods[k].0;
         }
         if fin::link(ui, head, Id::new("foryou-all"), if self.home.all_mixes { "Show less" } else { "Show all" }) {
             self.home.all_mixes = !self.home.all_mixes;
@@ -683,20 +693,6 @@ fn fit_shrink(room: f32, height: f32, covers: Covers) -> f32 {
     }
     let scale = (room - 1.0 - (height - covers.drawn)) / covers.designed;
     if scale >= 1.0 || scale < FIT_LEAST { 0.0 } else { 1.0 - scale }
-}
-
-/// A chip (`.chip`): 26 (or 24) tall, round, as every chip row (Islands: the light fill with dark
-/// words when on, see [`fin::chip_fill`]). True when clicked.
-fn chip_at(ui: &Ui, p: &super::theme::Palette, rect: Rect, id: Id, g: std::sync::Arc<egui::Galley>, on: bool) -> bool {
-    let resp = ui.interact(rect, id, Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
-    let r = (rect.height() / 2.0) as u8;
-    let fill = motion::color(ui.ctx(), id.with("fill"), fin::chip_fill(p, on, resp.hovered() && !on), motion::HOVER);
-    let ink = motion::color(ui.ctx(), id.with("ink"), fin::chip_ink(p, on), motion::HOVER);
-    ui.painter().rect_filled(rect, CornerRadius::same(r), fill);
-    let gh = g.size().y;
-    let gw = g.size().x;
-    ui.painter().galley_with_override_text_color(pos2(rect.center().x - gw / 2.0, rect.center().y - gh / 2.0), g, ink);
-    resp.clicked()
 }
 
 /// The hour of the day on this PC (for the greeting).

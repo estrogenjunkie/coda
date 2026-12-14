@@ -1,5 +1,5 @@
 //! A list's page in the Final design (`pgPlaylist` and `pgAlbum`; the artist page adds its releases):
-//! the hero (the sleeve with its record peeking out, the kind, the name, the details, the buttons and,
+//! the hero (the sleeve, its record out while it plays, the kind, the name, the details, the buttons and,
 //! when wide, SHUFFLE and LEFT), the bar with the Songs and Blocked tabs and the filter, and the song
 //! rows. The whole page scrolls; only the rows on screen are drawn, so a list of 12,000 songs scrolls
 //! as easily as one of 12. Sizes are the prototype's CSS (`.hero`, `.tbar`, `.tbl`, `.th`, `.sr`).
@@ -504,8 +504,10 @@ impl CodaApp {
                 uri: None,
                 editable: false,
             };
-            self.paint_sleeve(ui, cover, &sleeve, here, cover_resp.hovered(), 0.20);
-            cover.right() + cs * if here { 0.42 } else { 0.24 } + if narrow { 18.0 } else { 24.0 }
+            self.paint_sleeve(ui, cover, &sleeve, here, cover_resp.hovered());
+            // The words make room for the record as it comes out, and close up as it goes in.
+            let out = motion::toward(ui.ctx(), Id::new(("hero-record", source.cache_key())), here, motion::TAB);
+            cover.right() + cs * 0.42 * out + if narrow { 18.0 } else { 24.0 }
         };
         let x = if at.split { cover.left() } else { beside };
         // The user's own playlist: its cover changes on a click.
@@ -752,7 +754,7 @@ impl CodaApp {
                 let add = fin::ib(ui, p, icon_at(x), Id::new("hero-add"), "plus", Look::Pill, "Add to playlist");
                 let mine: Vec<(String, String)> = self.playlists.iter().filter(|pl| pl.editable).map(|pl| (pl.uri.clone(), pl.name.clone())).collect();
                 Popup::menu(&add).show(|ui| {
-                    ui.set_width(214.0);
+                    fin::menu_width(ui);
                     fin::menu_label(ui, "Add every song to");
                     if mine.is_empty() {
                         fin::menu_item(ui, None, "No playlists of yours yet", None, false, false);
@@ -839,8 +841,9 @@ impl CodaApp {
         x += 28.0;
         let banner_set = self.prefs.banners.contains_key(&source.cache_key());
         let picking = self.wallpaper.banners.picking();
+        self.shot_open_menu(ui.ctx(), &more, "listmenu");
         Popup::menu(&more).show(|ui| {
-            ui.set_width(220.0);
+            fin::menu_width(ui);
             if let Some(on) = follow_in_more {
                 let (icon, word) = if on { ("x", "Unfollow") } else { ("plus", "Follow") };
                 if fin::menu_item(ui, Some(icon), word, None, false, true).clicked() {
@@ -1067,8 +1070,9 @@ impl CodaApp {
             svgicon::paint(&painter, Rect::from_min_size(pos2(dd.right() - 23.0, mid - 6.5), vec2(13.0, 13.0)), "chev", p.text, svgicon::STROKE);
         }
         let mut picked = None;
+        self.shot_open_menu(ui.ctx(), &resp, "sortmenu");
         Popup::menu(&resp).show(|ui| {
-            ui.set_width(196.0);
+            fin::menu_width(ui);
             fin::menu_label(ui, "Sort by");
             for by in crate::config::SortBy::ALL {
                 if fin::menu_item(ui, None, by.label(), None, sort.by == by, true).clicked() {
@@ -1774,22 +1778,24 @@ impl CodaApp {
             }
         }
         Self::section_head(ui, x0, x1, top, "Releases", None, "rel-head");
-        // The chips (`.chip.sm`), on the right of the head.
+        // The chips (`.chip.sm`), on the right of the head; the light fill slides to the one picked.
+        let kinds = [(3u8, "Liked"), (2, "Singles"), (1, "Albums"), (0, "All")];
         let mut x = x1;
-        for (k, name) in [(3u8, "Liked"), (2, "Singles"), (1, "Albums"), (0, "All")] {
-            let g = ui.painter().layout_no_wrap(name.to_owned(), medium(11.0), p.text);
-            let r = Rect::from_min_size(pos2(x - g.size().x - 20.0, top), vec2(g.size().x + 20.0, 24.0));
-            let resp = ui.interact(r, Id::new(("rel-chip", k)), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
-            let on = chosen == k;
-            // As every chip row (Islands).
-            ui.painter().rect_filled(r, CornerRadius::same(12), fin::chip_fill(&p, on, resp.hovered() && !on));
-            ui.painter().text(r.center(), Align2::CENTER_CENTER, name, medium(11.0), fin::chip_ink(&p, on));
-            if resp.clicked()
-                && let Some(v) = self.view.as_mut()
-            {
-                v.releases = k;
-            }
-            x = r.left() - 8.0;
+        let row: Vec<(Rect, &str, bool)> = kinds
+            .iter()
+            .map(|&(_, name)| {
+                let w = fin::chip_w(ui, name, true);
+                let r = Rect::from_min_size(pos2(x - w, top), vec2(w, 24.0));
+                x = r.left() - 8.0;
+                (r, name, true)
+            })
+            .collect();
+        let at = kinds.iter().position(|&(k, _)| k == chosen);
+        let resps = fin::chip_choice(ui, &p, Id::new("rel-chips"), pos2(x1, top), &row, at);
+        if let Some(k) = resps.iter().position(|r| r.clicked())
+            && let Some(v) = self.view.as_mut()
+        {
+            v.releases = kinds[k].0;
         }
         // Each with how far it shows: under Liked one fades out before it goes, and in as it comes.
         let shown: Vec<_> = cards

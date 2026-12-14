@@ -66,7 +66,7 @@ use crate::model::{EqSettings, TrackInfo};
 use crate::youtube::YouTube;
 
 use self::dsp::EqControl;
-use self::gain::{Curve, GainControl, OutputGain};
+use self::gain::{Curve, OutputGain};
 use self::pcm::{Hints, PcmEnv, PcmPlayer, PcmResolver, PcmSink, YouTubeResolver};
 use self::tracking::Tracking;
 
@@ -80,8 +80,6 @@ const SESSION_POLL: Duration = Duration::from_secs(2);
 /// A crossfade cut short (skip, seek, pause, stop) fades the old track out this quickly, and
 /// brings the new one up to full volume just as quickly.
 const CANCEL_RAMP: Duration = Duration::from_millis(250);
-/// [`Engine::set_fade_gain`] glides to its new gain over this long, so it never clicks.
-const FADE_GAIN_RAMP: Duration = Duration::from_millis(60);
 /// The old player is stopped this long after its fade-out has reached silence.
 const FADE_STOP_MARGIN: Duration = Duration::from_millis(200);
 /// Shortest fade-out, for an old track that is about to end anyway.
@@ -121,8 +119,6 @@ pub struct Engine {
     /// Hands the event stream of a newly created player to the event task.
     new_streams: UnboundedSender<NewStream>,
     session_tx: watch::Sender<Session>,
-    /// Engine-wide fade (sleep timer), separate from the user's volume.
-    fade_gain: Arc<GainControl>,
 }
 
 impl Engine {
@@ -154,7 +150,6 @@ impl Engine {
         mixer.set_volume(volume_to_mixer(settings.volume));
 
         let eq = Arc::new(EqControl::new(&settings.equalizer));
-        let fade_gain = Arc::new(GainControl::new(1.0));
         let pcm = Arc::new(PcmEnv {
             resolver,
             hints: Hints::default(),
@@ -163,7 +158,7 @@ impl Engine {
         });
         let parts = PlayerParts { config: player_config(settings), mixer, eq, pcm };
         let source = settings.sound_source;
-        let mut shared = Shared::new(&fade_gain, settings.crossfade_secs > 0, source);
+        let mut shared = Shared::new(settings.crossfade_secs > 0, source);
         // Subscribed before the first load, so no event is missed.
         let first = spawn_player(&parts, source, session.clone(), 0, &mut shared.slots[0]);
         let shared = Arc::new(Mutex::new(shared));
@@ -183,7 +178,7 @@ impl Engine {
             if settings.equalizer.enabled { "on" } else { "off" },
             settings.crossfade_secs.min(MAX_CROSSFADE_SECS),
         );
-        Ok((Self { shared, parts, events: weak_events, new_streams, session_tx, fade_gain }, events_rx))
+        Ok((Self { shared, parts, events: weak_events, new_streams, session_tx }, events_rx))
     }
 
     /// Load a `spotify:track:` / `spotify:episode:` URI. Ends a crossfade in progress.
@@ -374,17 +369,6 @@ impl Engine {
         let mut shared = lock(&self.shared);
         shared.keep_second = secs > 0;
         shared.retire_idle();
-    }
-
-    /// Engine-wide fade gain (0..=1) on top of the user's volume, reached within ~60 ms.
-    pub fn set_fade_gain(&self, gain: f32) {
-        self.fade_gain.ramp_to(gain, FADE_GAIN_RAMP, Curve::Linear);
-    }
-
-    /// Glide the engine-wide fade gain to `gain` over `over`, evenly paced to the ear (the sleep
-    /// timer's fade-out). It follows the clock, playing or not.
-    pub fn fade_gain_to(&self, gain: f32, over: Duration) {
-        self.fade_gain.ramp_to(gain, over, Curve::Perceptual);
     }
 
     /// A plain-language description of the last audio output failure (no speakers/headphones
@@ -645,7 +629,7 @@ struct Slot {
     tracking: Tracking,
     /// The track last preloaded on this player (until its next load).
     preloaded: Option<SpotifyUri>,
-    /// This player's fade envelope (times the engine-wide one), applied while its audio plays.
+    /// This player's fade envelope, applied while its audio plays.
     gain: Arc<OutputGain>,
     problem: output::ProblemSlot,
     /// From when on this player has surely played out what it had queued when last stopped.
@@ -653,13 +637,13 @@ struct Slot {
 }
 
 impl Slot {
-    fn new(global: &Arc<GainControl>) -> Self {
+    fn new() -> Self {
         Self {
             player: None,
             generation: 0,
             tracking: Tracking::default(),
             preloaded: None,
-            gain: Arc::new(OutputGain::new(global.clone())),
+            gain: Arc::new(OutputGain::new()),
             problem: output::ProblemSlot::default(),
             quiet_at: Instant::now(),
         }
@@ -715,9 +699,9 @@ struct NewStream {
 }
 
 impl Shared {
-    fn new(global: &Arc<GainControl>, keep_second: bool, source: SoundSource) -> Self {
+    fn new(keep_second: bool, source: SoundSource) -> Self {
         Self {
-            slots: [Slot::new(global), Slot::new(global)],
+            slots: [Slot::new(), Slot::new()],
             active: 0,
             crossfade: None,
             next_fade_id: 0,
@@ -1057,7 +1041,6 @@ mod tests {
         let (engine, mut events) = Engine::new(session, &Settings::default(), &paths, youtube).unwrap();
         engine.set_volume(40);
         engine.set_equalizer(&EqSettings { enabled: true, gains_db: [3.0; 10], ..EqSettings::default() });
-        engine.set_fade_gain(0.5);
         assert!(engine.load("spotify:album:4aawyAB9vmqN3uQ7FjRGTy", true, 0).is_err());
         assert!(engine.preload("garbage").is_err());
         assert!(engine.crossfade_to("garbage", Duration::from_secs(5), Duration::from_secs(5)).is_err());
@@ -1087,7 +1070,7 @@ mod tests {
         let problem = output::ProblemSlot::default();
         let parts = output::SinkParts {
             problem: problem.clone(),
-            gain: Arc::new(OutputGain::new(Arc::new(GainControl::new(1.0)))),
+            gain: Arc::new(OutputGain::new()),
             eq: Arc::new(EqControl::new(&EqSettings::default())),
         };
         let mut sink = output::CodaSink::new(parts);
@@ -1205,7 +1188,7 @@ mod tests {
 
     /// Slot 0 played A; a crossfade to B on slot 1 was just requested.
     fn crossfading() -> Shared {
-        let mut shared = Shared::new(&Arc::new(GainControl::new(1.0)), true, SoundSource::Spotify);
+        let mut shared = Shared::new(true, SoundSource::Spotify);
         shared.slots[1].gain.own.set(0.0);
         shared.slots[1].tracking.begin_load(TRACK_B.into(), id(TRACK_B));
         shared.active = 1;

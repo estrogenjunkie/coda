@@ -406,7 +406,7 @@ impl rodio::Source for PacketSource {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engine::gain::{Curve, GainControl};
+    use crate::engine::gain::Curve;
     use crate::model::EqSettings;
 
     fn no_device() -> Result<Output, String> {
@@ -473,7 +473,7 @@ mod tests {
     fn parts(problem: ProblemSlot) -> SinkParts {
         SinkParts {
             problem,
-            gain: Arc::new(OutputGain::new(Arc::new(GainControl::new(1.0)))),
+            gain: Arc::new(OutputGain::new()),
             eq: Arc::new(EqControl::new(&EqSettings::default())),
         }
     }
@@ -506,7 +506,7 @@ mod tests {
 
     #[test]
     fn packets_play_at_unity_untouched() {
-        let gain = Arc::new(OutputGain::new(Arc::new(GainControl::new(1.0))));
+        let gain = Arc::new(OutputGain::new());
         let played: Vec<f32> = packet(&gain, 1000).collect();
         assert_eq!(played, vec![1.0; 1000]);
         let source = packet(&gain, 44_100 * 2);
@@ -516,15 +516,13 @@ mod tests {
 
     #[test]
     fn packets_use_the_gain_at_play_time_and_glide_to_changes() {
-        let global = Arc::new(GainControl::new(1.0));
-        let gain = Arc::new(OutputGain::new(global.clone()));
+        let gain = Arc::new(OutputGain::new());
         // Made (queued) at full gain, but the fade is set before it plays.
         let mut source = packet(&gain, 4 * GAIN_BLOCK as usize);
-        gain.own.set(0.5);
-        global.set(0.5);
+        gain.own.set(0.25);
         assert_eq!(source.next(), Some(0.25), "the gain when playing starts, without a glide");
         // A change while playing is reached within one block, in small steps.
-        gain.own.set(1.0);
+        gain.own.set(0.5);
         let rest: Vec<f32> = source.by_ref().take(2 * GAIN_BLOCK as usize).collect();
         let steps = rest.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0f32, f32::max);
         assert!(steps < 0.01, "largest step {steps}");
@@ -533,7 +531,7 @@ mod tests {
 
     #[test]
     fn a_busy_envelope_at_the_start_of_a_packet_keeps_the_last_known_gain() {
-        let gain = Arc::new(OutputGain::new(Arc::new(GainControl::new(1.0))));
+        let gain = Arc::new(OutputGain::new());
         // A crossfade's incoming output, silent so far; the engine is changing its envelope.
         gain.own.set(0.0);
         let held = gain.own.hold();
@@ -572,7 +570,7 @@ mod tests {
         assert_eq!(sink.eq.rate(), 48_000.0);
         sink.set_rate(0);
         assert_eq!(sink.rate, 48_000, "a rate of 0 is ignored");
-        let gain = Arc::new(OutputGain::new(Arc::new(GainControl::new(1.0))));
+        let gain = Arc::new(OutputGain::new());
         let source = PacketSource::new(vec![0.0; 96_000], gain, 48_000);
         assert_eq!(rodio::Source::sample_rate(&source), 48_000);
         assert_eq!(rodio::Source::total_duration(&source), Some(Duration::from_secs(1)));
@@ -580,7 +578,7 @@ mod tests {
 
     #[test]
     fn a_fade_out_reaches_silence() {
-        let gain = Arc::new(OutputGain::new(Arc::new(GainControl::new(1.0))));
+        let gain = Arc::new(OutputGain::new());
         gain.own.ramp_to(0.0, Duration::from_millis(5), Curve::EqualPower);
         std::thread::sleep(Duration::from_millis(10));
         assert!(packet(&gain, 512).all(|s| s == 0.0));

@@ -116,6 +116,7 @@ enum Item {
     SkipBlocked,
     Theme,
     MatchAccent,
+    PanelTint,
     Accent,
     AppIcon,
     Compact,
@@ -170,6 +171,7 @@ impl Item {
             Item::SkipBlocked => "skip blocked songs block",
             Item::Theme => "theme dark light mode",
             Item::MatchAccent => "match accent album art cover colour color",
+            Item::PanelTint => "tint side panel header cover colour color album art",
             Item::Accent => "accent colour color",
             Item::AppIcon => "app icon taskbar tray silver black",
             Item::Compact => "compact lists rows density smaller",
@@ -231,7 +233,7 @@ const CARDS: &[Card] = &[
         title: Some("Rules"),
         items: &[Item::TrueShuffle, Item::NoRepeats, Item::MixArtists, Item::RareFirst, Item::SkipBlocked],
     },
-    Card { page: Page::Appearance, title: Some("Colours"), items: &[Item::Theme, Item::MatchAccent, Item::Accent, Item::AppIcon] },
+    Card { page: Page::Appearance, title: Some("Colours"), items: &[Item::Theme, Item::MatchAccent, Item::PanelTint, Item::Accent, Item::AppIcon] },
     Card { page: Page::Appearance, title: Some("Size"), items: &[Item::Size, Item::SongSize, Item::Compact] },
     Card { page: Page::Appearance, title: Some("Pages"), items: &[Item::WideScreens, Item::MoreColumns, Item::FillCards, Item::Banners] },
     Card { page: Page::Appearance, title: Some("Motion"), items: &[Item::Motion, Item::PageAnim, Item::Spin, Item::LyricsBlur] },
@@ -526,9 +528,9 @@ impl CodaApp {
                     painter.rect_filled(row, CornerRadius::same(8), hover);
                 }
                 let icon = Rect::from_min_size(pos2(row.left() + 12.0, row.center().y - 8.0), vec2(16.0, 16.0));
-                svgicon::paint(&painter, icon, page.icon(), motion::color(ui.ctx(), resp.id.with("icon"), if chosen { p.accent_ink } else { p.text_weak }, motion::HOVER), svgicon::STROKE);
+                svgicon::paint(&painter, icon, page.icon(), motion::color(ui.ctx(), resp.id.with("icon"), if chosen { p.accent_ink } else { p.text_weak }, motion::TAB), svgicon::STROKE);
                 let font = if chosen { bold(12.5) } else { medium(12.5) };
-                let text_c = motion::color(ui.ctx(), resp.id.with("text"), if chosen { p.text_strong } else { p.text }, motion::HOVER);
+                let text_c = motion::color(ui.ctx(), resp.id.with("text"), if chosen { p.text_strong } else { p.text }, motion::TAB);
                 painter.text(pos2(icon.right() + 12.0, row.center().y), Align2::LEFT_CENTER, page.title(), font, text_c);
                 // A new version waits: a dot on About.
                 if page == Page::About && self.update_waiting() {
@@ -658,6 +660,12 @@ impl CodaApp {
             Item::TrueShuffle | Item::NoRepeats | Item::MixArtists | Item::RareFirst | Item::SkipBlocked => self.rule_row(ui, item),
             Item::Theme => self.theme_row(ui),
             Item::MatchAccent => self.match_accent_row(ui),
+            Item::PanelTint => {
+                let note = "Colours the panel header from the playing song's cover. Off keeps your theme and custom colours.";
+                if kit::switch_row(ui, &p, "Tint panel from cover", Some(note), &mut self.prefs.panel_tint, false, true) {
+                    self.prefs_changed();
+                }
+            }
             Item::Accent => self.accent_row(ui),
             Item::AppIcon => self.app_icon_row(ui),
             Item::Compact => self.compact_row(ui),
@@ -736,6 +744,7 @@ impl CodaApp {
         let mut source = self.sound_source();
         kit::row(ui, &p, "Sound from", Some(note), false, !free, 180.0, |ui| {
             egui::ComboBox::from_id_salt("sound_source").selected_text(label(source)).width(170.0).show_ui(ui, |ui| {
+                fin::menu_packed(ui);
                 for s in [SoundSource::Spotify, SoundSource::YouTube] {
                     fin::choice(ui, &mut source, s, label(s));
                 }
@@ -757,6 +766,7 @@ impl CodaApp {
         let mut bitrate = self.prefs.bitrate.clone();
         kit::row(ui, &p, "Quality", Some("Applies after a restart"), false, enabled, 180.0, |ui| {
             egui::ComboBox::from_id_salt("bitrate").selected_text(label(&bitrate)).width(170.0).show_ui(ui, |ui| {
+                fin::menu_packed(ui);
                 for b in ["low", "normal", "high"] {
                     fin::choice(ui, &mut bitrate, b.to_owned(), label(b));
                 }
@@ -804,26 +814,18 @@ impl CodaApp {
         }
     }
 
-    /// A shuffle rule, with the side panel's names and notes.
+    /// A shuffle rule, with the side panel's names: just the name and its switch.
     fn rule_row(&mut self, ui: &mut Ui, item: Item) {
         let p = self.palette;
         let mut rules = self.rules.clone();
         let before = rules.clone();
         let shaped = !rules.truly_random;
-        let blocked = match self.blocked.len() {
-            0 => "Never play blocked songs".to_owned(),
-            1 => "Never play blocked songs. 1 is blocked".to_owned(),
-            n => format!("Never play blocked songs. {n} are blocked"),
-        };
         let changed = match item {
-            Item::TrueShuffle => {
-                let note = if shaped { "The rules below shape the order" } else { "Every order equally likely" };
-                kit::switch_row(ui, &p, "True shuffle", Some(note), &mut rules.truly_random, false, true)
-            }
-            Item::NoRepeats => kit::switch_row(ui, &p, "No repeats", Some("Play every song once first"), &mut rules.no_repeat_until_exhausted, true, shaped),
-            Item::MixArtists => kit::switch_row(ui, &p, "Mix artists", Some("Not one artist twice in a row"), &mut rules.no_artist_repeat, true, shaped),
-            Item::RareFirst => kit::switch_row(ui, &p, "Rare first", Some("Favour songs you rarely play"), &mut rules.favour_rarely_played, true, shaped),
-            _ => kit::switch_row(ui, &p, "Skip blocked", Some(&blocked), &mut rules.skip_blocked, false, true),
+            Item::TrueShuffle => kit::switch_row(ui, &p, "True shuffle", None, &mut rules.truly_random, false, true),
+            Item::NoRepeats => kit::switch_row(ui, &p, "No repeats", None, &mut rules.no_repeat_until_exhausted, true, shaped),
+            Item::MixArtists => kit::switch_row(ui, &p, "Mix artists", None, &mut rules.no_artist_repeat, true, shaped),
+            Item::RareFirst => kit::switch_row(ui, &p, "Rare first", None, &mut rules.favour_rarely_played, true, shaped),
+            _ => kit::switch_row(ui, &p, "Skip blocked", None, &mut rules.skip_blocked, false, true),
         };
         if changed {
             self.set_rules(rules);
@@ -980,6 +982,7 @@ impl CodaApp {
                     }
                     let current = eq::preset_label(eq).to_owned();
                     egui::ComboBox::from_id_salt("eq_preset").selected_text(&current).width(140.0).show_ui(ui, |ui| {
+                        fin::menu_packed(ui);
                         for (name, _) in eq::PRESETS {
                             if fin::menu_item(ui, None, name, None, current == name, true).clicked() {
                                 eq::apply_preset(eq, name);
@@ -1136,7 +1139,7 @@ impl CodaApp {
         let p = self.palette;
         let mut look = self.prefs.discord_look.clone();
         let mut hidden = self.prefs.discord_hidden;
-        if kit::switch_row(ui, &p, "Hide from Discord for now", Some("Also in the player bar's menu and the tray"), &mut hidden, true, true) {
+        if kit::switch_row(ui, &p, "Hide from Discord for now", Some("Also in the tray"), &mut hidden, true, true) {
             self.toggle_discord_hidden();
             return;
         }
@@ -1166,6 +1169,7 @@ impl CodaApp {
         };
         kit::row(ui, &p, "In the member list", Some("What friends see next to your name"), true, true, 180.0, |ui| {
             egui::ComboBox::from_id_salt("discord_shows").selected_text(shows(look.shows)).width(170.0).show_ui(ui, |ui| {
+                fin::menu_packed(ui);
                 for s in [DiscordShows::App, DiscordShows::Song, DiscordShows::Artist] {
                     fin::choice(ui, &mut look.shows, s, shows(s));
                 }
@@ -1177,6 +1181,7 @@ impl CodaApp {
         };
         kit::row(ui, &p, "When paused", None, true, true, 180.0, |ui| {
             egui::ComboBox::from_id_salt("discord_paused").selected_text(paused(look.paused)).width(170.0).show_ui(ui, |ui| {
+                fin::menu_packed(ui);
                 for s in [DiscordPaused::Clear, DiscordPaused::Keep] {
                     fin::choice(ui, &mut look.paused, s, paused(s));
                 }
@@ -1189,6 +1194,7 @@ impl CodaApp {
         };
         kit::row(ui, &p, "Picture", None, true, true, 180.0, |ui| {
             egui::ComboBox::from_id_salt("discord_picture").selected_text(picture(look.picture)).width(170.0).show_ui(ui, |ui| {
+                fin::menu_packed(ui);
                 for s in [DiscordPicture::Cover, DiscordPicture::AppIcon] {
                     fin::choice(ui, &mut look.picture, s, picture(s));
                 }
@@ -1292,7 +1298,7 @@ mod tests {
                 seen.push(item);
             }
         }
-        assert_eq!(seen.len(), 48);
+        assert_eq!(seen.len(), 49);
     }
 
     #[test]

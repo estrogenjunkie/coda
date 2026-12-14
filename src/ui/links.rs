@@ -347,7 +347,7 @@ fn link_row(ui: &mut Ui, p: &Palette, rect: Rect, link: &LinkView, look: &RowLoo
 
 /// A link's menu (its ⋯, or a right-click on its row): Copy link, Rename, Remove.
 fn link_menu(ui: &mut Ui, link: &LinkView, act: &mut Option<RowAct>) {
-    ui.set_width(190.0);
+    fin::menu_width(ui);
     let tip = format!("Send it to {}. They paste it in Friends", link.name);
     if fin::menu_item(ui, Some("link"), "Copy link", None, false, link.link.is_some()).on_hover_text(tip).clicked() {
         *act = link.link.clone().map(RowAct::Copy);

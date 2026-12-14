@@ -281,13 +281,6 @@ impl Controller {
         self.end_handled = false;
         self.preload_requested = false;
         self.crossfade_checked = false;
-        // A sleep timer belongs to the music that was playing: it must not pause whatever plays
-        // after the next login (the UI stops showing it now).
-        self.fade_restore_pending = false;
-        if self.sleep.take().is_some() {
-            log::info!("sleep timer: cancelled by logging out");
-        }
-        self.ui.send(Event::SleepTimer(None));
         self.pb = PlaybackState {
             volume: self.pb.volume,
             shuffle: self.pb.shuffle,

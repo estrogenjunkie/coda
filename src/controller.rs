@@ -9,7 +9,7 @@
 //! has made obsolete are dropped.
 //!
 //! Submodules: `playback` (queue + engine), `account` (login, library, Web API, editing),
-//! `extras` (equalizer, crossfade, sleep timer), `scrobble` (Last.fm), `listen` (listen along),
+//! `extras` (equalizer, crossfade), `scrobble` (Last.fm), `listen` (listen along),
 //! `links` (its links, one per friend), `jobs` (background job plumbing), `persist` (files owned
 //! by the controller).
 
@@ -46,7 +46,6 @@ use crate::queue::{PlayHistory, PlayQueue, SavedQueue};
 use crate::webapi::WebApi;
 
 use self::account::{BigLike, LikeChange, PlaylistPatch};
-use self::extras::SleepPlan;
 use self::jobs::Job;
 use self::playback::ProbeKind;
 
@@ -87,7 +86,7 @@ pub async fn run(paths: Paths, settings: SharedSettings, mut commands: Unbounded
     tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
 
     loop {
-        // Crossfade start and sleep timer: recomputed after everything that could move them.
+        // Crossfade start: recomputed after everything that could move them.
         let deadline = ctl.next_deadline();
         tokio::select! {
             command = commands.recv() => {
@@ -268,10 +267,6 @@ struct Controller {
     fetching_ahead: Vec<String>,
     /// The current track's crossfade point has been dealt with (crossfaded, or decided not to).
     crossfade_checked: bool,
-    sleep: Option<SleepPlan>,
-    /// The sleep timer paused playback after fading the sound out: restore the fade gain once
-    /// the pause has taken effect, or before anything plays again.
-    fade_restore_pending: bool,
 
     /// When the last housekeeping tick ran (to notice the computer sleeping).
     last_tick: Instant,
@@ -409,8 +404,6 @@ impl Controller {
             source_problem: None,
             fetching_ahead: Vec::new(),
             crossfade_checked: false,
-            sleep: None,
-            fade_restore_pending: false,
             last_tick: Instant::now(),
             along: listen::Along::default(),
             links,
@@ -499,7 +492,6 @@ impl Controller {
             Command::SetSoundSource(source) => self.cmd_set_sound_source(source),
             Command::YouTubeMatches(track) => self.cmd_youtube_matches(*track),
             Command::ChooseYouTube { track, video_id } => self.cmd_choose_youtube(*track, video_id),
-            Command::SetSleepTimer(timer) => self.cmd_set_sleep_timer(timer),
             Command::ConnectLastfm { api_key, api_secret } => self.cmd_connect_lastfm(api_key, api_secret),
             Command::CancelLastfmConnect => self.cmd_cancel_lastfm_connect(),
             Command::DisconnectLastfm => self.cmd_disconnect_lastfm(),

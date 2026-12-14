@@ -629,10 +629,14 @@ impl CodaApp {
         } else if artists && self.middle_tab != MiddleTab::Artists {
             self.show_collection(MiddleTab::Artists);
         }
-        for (flag, tab) in [("lyrics", super::panel::Tab::Lyrics), ("queue", super::panel::Tab::UpNext), ("rules", super::panel::Tab::Rules)] {
+        for (flag, tab) in [("lyrics", super::panel::Tab::Lyrics), ("queue", super::panel::Tab::UpNext), ("rules", super::panel::Tab::UpNext)] {
             if self.frame.shot_flags.iter().any(|f| f == flag) {
                 self.frame.panel_tab = tab;
             }
+        }
+        // The shuffle rules now fold out of the Up next tab.
+        if self.frame.shot_flags.iter().any(|f| f == "rules") {
+            Self::set_panel_rules_open(&ctx, true);
         }
         // The Now playing view, over everything (for pictures: `stage`, with `stage-off` for its lyrics
         // turned off).
@@ -893,10 +897,10 @@ impl CodaApp {
             } else if resp.hovered() {
                 ui.painter().rect_filled(cell, CornerRadius::same(6), p.hover_bg);
             }
-            // Every list as a small sleeve with its record peeking out; the playing one further out.
+            // Every list as a small sleeve; only the playing one with its record out.
             let cover = Rect::from_min_size(pos2(cell.left() + 3.0, cell.center().y - 17.0), vec2(34.0, 34.0));
             let sleeve = super::sidebar::Sleeve { source: source.clone(), name: name.clone(), image: image.clone(), count: None, uri: None, editable: false };
-            self.paint_sleeve(ui, cover, &sleeve, playing.as_ref() == Some(&source), resp.hovered(), 0.2);
+            self.paint_sleeve(ui, cover, &sleeve, playing.as_ref() == Some(&source), resp.hovered());
             // As in the open sidebar: songs dropped on one of the user's playlists go into it.
             if let Source::Playlist(uri) = &source
                 && self.playlist(uri).is_some_and(|pl| pl.editable)
@@ -1132,12 +1136,13 @@ impl CodaApp {
             LogOut,
         }
         let mut pick = None;
+        self.shot_open_menu(ui.ctx(), resp, "accountmenu");
         egui::Popup::menu(resp)
             .align(egui::RectAlign::BOTTOM_END)
             .align_alternatives(&[egui::RectAlign::BOTTOM_START])
             .gap(6.0)
             .show(|ui| {
-                ui.set_width(200.0);
+                fin::menu_width(ui);
                 if !name.is_empty() {
                     fin::menu_label(ui, name);
                 }
@@ -1209,6 +1214,9 @@ impl CodaApp {
         let Some(r) = self.frame.shot_restore.take() else { return };
         self.help_open = r.help;
         self.song_menu = None;
+        // Menus and the shuffle rules card, opened for a picture, close again.
+        egui::Popup::close_all(ctx);
+        Self::set_panel_rules_open(ctx, false);
         if self.settings_open && !r.settings {
             self.close_settings();
         }
@@ -1225,6 +1233,13 @@ impl CodaApp {
             self.prefs_changed();
         }
         self.middle_tab = r.tab;
+    }
+
+    /// For a picture asking for `flag`: the pop-up menu of `resp` open.
+    pub(super) fn shot_open_menu(&self, ctx: &egui::Context, resp: &egui::Response, flag: &str) {
+        if self.shot_flag(flag) {
+            egui::Popup::open_id(ctx, egui::Popup::default_response_id(resp));
+        }
     }
 
     /// Whether the self-shot being taken asked for `flag`.

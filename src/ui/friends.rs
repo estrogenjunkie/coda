@@ -255,7 +255,7 @@ impl CodaApp {
             let on = self.listeners_shown == listeners;
             let resp = ui.interact(r, Id::new(("friends-side", i)), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
             let ink = if on { p.chip_on_ink() } else { fin::tab_ink(&p, false, resp.hovered()) };
-            let color = motion::color(ui.ctx(), resp.id, ink, motion::HOVER);
+            let color = motion::color(ui.ctx(), resp.id, ink, motion::TAB);
             let g = one_line(ui, word, medium(12.0), color, half - 8.0, false);
             ui.painter().galley(r.center() - g.size() / 2.0, g, color);
             if resp.clicked() {
@@ -275,7 +275,7 @@ impl CodaApp {
         let b = fin::ib_icon(ui, &p, rect, id, icon, if open { Look::Open } else { Look::Plain }, &format!("Layout: {name}"), 14.0);
         let mut pick = None;
         Popup::menu(&b).align(RectAlign::BOTTOM_END).show(|ui| {
-            ui.set_width(150.0);
+            fin::menu_width(ui);
             for (layout, name, icon) in LAYOUTS {
                 if fin::menu_item(ui, Some(icon), name, None, layout == now, true).clicked() {
                     pick = Some(layout);
@@ -406,7 +406,7 @@ impl CodaApp {
             action = Some(RowAction::Profile(user.clone()));
         }
         resp.context_menu(|ui| {
-            ui.set_width(200.0);
+            fin::menu_width(ui);
             let word = if on { "Stop listening along" } else { "Listen along" };
             if fin::menu_item(ui, Some("eq"), word, None, false, f.live || on).clicked() {
                 action = Some(RowAction::Listen);

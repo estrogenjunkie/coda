@@ -481,8 +481,8 @@ pub fn apply_style(ctx: &egui::Context, p: &Palette, compact: bool) {
             s.spacing.interact_size.y = 24.0;
         }
         s.spacing.slider_rail_height = 3.0;
-        // Menus (`.menu`): 4 inside, rows packed (each row is 28 tall).
-        s.spacing.menu_margin = Margin::same(4);
+        // Menus (`.menu`): 3 inside, rows packed (see `fin::MENU_ROW`).
+        s.spacing.menu_margin = Margin::same(super::fin::MENU_PAD as i8);
         s.spacing.window_margin = Margin::same(14);
     });
 }

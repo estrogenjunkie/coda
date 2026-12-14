@@ -97,7 +97,7 @@ mod tests {
     #[test]
     fn the_icons_the_frame_uses_exist() {
         for name in ["side", "back", "fwd", "search", "min", "max", "x", "play", "pause", "prev", "next",
-            "shuffle", "repeat", "vol", "volx", "heart", "heartf", "panel", "sleep", "mini", "gear", "more", "tt", "home",
+            "shuffle", "repeat", "vol", "volx", "heart", "heartf", "panel", "mini", "gear", "more", "tt", "home",
             "album", "artist", "lib", "disc"]
         {
             assert!(ICONS.iter().any(|i| i.0 == name), "{name}");
